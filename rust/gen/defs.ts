@@ -44,7 +44,13 @@ const INCLUDES = [
   "av2/common/gdf.h",
   "av2/common/secondary_tx.h",
   "av2/common/av2_txfm.h",
+  "av2/common/warped_motion.h",
 ];
+
+// Globals AVM defines in a .c file without declaring them in any header,
+// declared here so the probe can read them.
+const EXTERNS = `extern const uint8_t ibp_weights[5][16];
+extern const uint8_t size_to_weights_index[9];`;
 
 // #define constants to evaluate (the preprocessor erases macros, so they are
 // listed by name; the probe gives their values).
@@ -73,7 +79,8 @@ const DEFINES = [
   "ANGLE_STEP", "MAX_VAL_BR_CTX", "TCQ_MAX_STATES", "EXT_TX_SETS_INTRA", "EXT_TX_SIZES", "INTRA_TX_SET1",
   "QUANT_TABLE_BITS", "AVM_QM_BITS", "NUM_QM_LEVELS", "QM_TOTAL_SIZE", "MAXQ", "MAXQ_8_BITS", "MAXQ_10_BITS",
   "CCTX_PREC_BITS", "IST_4x4_WIDTH", "IST_8x8_WIDTH", "NewSqrt2Bits", "REPLACE_ADST4", "REPLACE_ADST8",
-  "REPLACE_ADST16",
+  "REPLACE_ADST16", "POWER_DR_INTERP_FILTER", "IBP_WEIGHT_SHIFT", "IBP_WEIGHT_MAX", "IBP_WEIGHT_SIZE",
+  "IBP_WEIGHT_SIZE_LOG2", "DIR_MODES_0_90", "DIV_LUT_BITS", "DIV_LUT_PREC_BITS", "DIV_LUT_NUM",
 ];
 
 // static const scalars, which #ifdef can't see; printed as plain constants.
@@ -155,6 +162,13 @@ const TABLES: [string, string][] = [
   ["STX_SCAN_ORDERS_TRANSPOSE_4X4", "stx_scan_orders_transpose_4x4"],
   ["STX_SCAN_ORDERS_TRANSPOSE_8X8", "stx_scan_orders_transpose_8x8"],
   ["COEFF8X8_MAPPING", "coeff8x8_mapping"],
+  ["DR_INTRA_DERIVATIVE", "dr_intra_derivative"],
+  ["AV2_DR_INTERP_FILTER", "av2_dr_interp_filter"],
+  ["ANGLE_TO_MODE_INDEX", "angle_to_mode_index"],
+  ["IS_IBP_ENABLED", "is_ibp_enabled"],
+  ["DIV_LUT", "div_lut"],
+  ["IBP_WEIGHTS", "ibp_weights"],
+  ["SIZE_TO_WEIGHTS_INDEX", "size_to_weights_index"],
 ];
 
 function sh(cmd: string[], cwd?: string): string {
@@ -176,7 +190,7 @@ if (!fs.existsSync(path.join(AVM_BUILD, "libavm.a"))) die(`no ${AVM_BUILD}/libav
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "av2-defs-gen-"));
 const cc = ["clang", "-w", `-I${AVM_SRC}`, `-I${AVM_BUILD}`];
-const includes = INCLUDES.map((h) => `#include "${h}"`).join("\n");
+const includes = `${INCLUDES.map((h) => `#include "${h}"`).join("\n")}\n${EXTERNS}`;
 
 // ---- 1. the enums that survive the preprocessor ---------------------------
 fs.writeFileSync(path.join(work, "pre.c"), `${includes}\n`);
@@ -218,7 +232,8 @@ type Table = { rust: string; c: string; field?: string; rank: number };
 const tables: Table[] = TABLES.map(([rust, expr]) => {
   const m = /^(\w+)\[\*\]\.(\w+)$/.exec(expr);
   const c = m ? m[1] : expr;
-  const decl = new RegExp(`\\b${c}\\s*((?:\\[[^\\]]*\\]\\s*)+)[=;]`).exec(pre);
+  // DECLARE_ALIGNED leaves an __attribute__ between the bounds and the `=`.
+  const decl = new RegExp(`\\b${c}\\s*((?:\\[[^\\]]*\\]\\s*)+)(?:__attribute__\\s*\\(\\(.*?\\)\\)\\s*)?[=;]`).exec(pre);
   if (!decl) die(`no declaration of ${c} in the preprocessed headers`);
   const rank = (decl[1].match(/\[/g) ?? []).length;
   if (m && rank !== 1) die(`${c}: struct tables must be one-dimensional`);
@@ -251,6 +266,14 @@ ${tables
   printf("qlookup %d", MAXQ + 1);
   for (int q = 0; q <= MAXQ; q++) printf(" %d", av2_ac_quant_QTX(q, 0, 0, AVM_BITS_12));
   printf("\\n");
+  // cm->ibp_directional_weights, as AVM's own init_ibp_info fills it.
+  {
+    static IbpWeightsType w[IBP_WEIGHT_SIZE][IBP_WEIGHT_SIZE][DIR_MODES_0_90];
+    init_ibp_info(w);
+    printf("ctable IBP_DIRECTIONAL_WEIGHTS 3 %d %d %d", IBP_WEIGHT_SIZE, IBP_WEIGHT_SIZE, DIR_MODES_0_90);
+    for (int i = 0; i < IBP_WEIGHT_SIZE * IBP_WEIGHT_SIZE * DIR_MODES_0_90; i++) printf(" %d", ((IbpWeightsType *)w)[i]);
+    printf("\\n");
+  }
   // av2_scan_orders: each [tx_size][tx_type] scan, as long as the largest eob.
   for (int s = 0; s < TX_SIZES_ALL; s++)
     for (int t = 0; t < TX_TYPES; t++) {
@@ -299,6 +322,13 @@ for (const line of out) {
     const vals = f.slice(2).map(Number);
     if (vals.length !== Number(f[1])) die(`qlookup: ${vals.length} of ${f[1]} values`);
     tabs.push({ rust: "Q_LOOKUP", dims: [vals.length], vals, c: "av2_ac_quant_QTX(q, 0, 0, AVM_BITS_12) for q in 0..=MAXQ: qlookup()" });
+    continue;
+  }
+  if (f[0] === "ctable") {
+    const dims = f.slice(3, 3 + Number(f[2])).map(Number);
+    const vals = f.slice(3 + dims.length).map(Number);
+    if (vals.length !== dims.reduce((a, b) => a * b, 1)) die(`${f[1]}: ${vals.length} values for dims ${dims}`);
+    tabs.push({ rust: f[1], dims, vals, c: "cm->ibp_directional_weights, filled by AVM's init_ibp_info" });
     continue;
   }
   if (f[0] === "define") {

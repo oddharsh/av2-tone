@@ -18,3 +18,10 @@ indexing_slicing = "warn"
 unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"
+
+# The fixture sweeps decode thousands of truncated and bit-flipped stills,
+# each reconstructed in full; unoptimized, that took about five minutes.
+# Optimizing keeps debug assertions and overflow checks, which test builds
+# inherit from the dev profile.
+[profile.test]
+opt-level = 2

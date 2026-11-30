@@ -15,6 +15,22 @@
 //                                       block's prediction
 //   recon <w*h samples>                 the destination after it
 //
+// It also wraps the two predictors decodeframe.c calls, and prints what each
+// left in the frame:
+//
+//   intra <plane> <x> <y> <tx_size> <mode> <angle_delta> <palette> <mrl> <cfl>
+//         <dip> then the w*h predicted samples on the next line
+//                                       av2_predict_intra_block_facade, once
+//                                       per intra transform block; mode is
+//                                       the PREDICTION_MODE (chroma mapped),
+//                                       cfl is cfl_idx for a CFL chroma block
+//                                       and -1 otherwise
+//   inter <plane> <x> <y> <w> <h>       av2_build_inter_predictors, which on
+//         then the w*h samples          a key frame means intra block copy
+//   morph 0 <x> <y> <w> <h>             av2_build_morph_pred, which rescales
+//         then the w*h samples          an intra-block-copy block's luma
+//                                       after it is copied
+//
 // x and y are the block's position in its plane, in samples. A block whose
 // eob is 0 is still reported; AVM's own function returns without touching
 // the destination for it.
@@ -29,6 +45,8 @@
 #include "av2/common/av2_common_int.h"
 #include "av2/common/blockd.h"
 #include "av2/common/idct.h"
+#include "av2/common/reconinter.h"
+#include "av2/common/reconintra.h"
 
 void __real_av2_inverse_transform_block(const MACROBLOCKD *xd, const tran_low_t *dqcoeff, int plane,
                                         TX_TYPE tx_type, TX_SIZE tx_size, uint16_t *dst, int stride, int eob,
@@ -39,6 +57,68 @@ static void samples(const char *key, const uint16_t *dst, int stride, int w, int
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) printf(" %u", dst[y * stride + x]);
   printf("\n");
+}
+
+void __real_av2_predict_intra_block_facade(const AV2_COMMON *cm, MACROBLOCKD *xd, int plane, int blk_col,
+                                          int blk_row, TX_SIZE tx_size);
+void __real_av2_build_inter_predictors(const AV2_COMMON *cm, MACROBLOCKD *xd, int plane, MB_MODE_INFO *mi,
+                                       const BUFFER_SET *dst_orig, int build_for_refine_mv_only,
+                                       int build_for_decode, int bw, int bh, int mi_x, int mi_y,
+                                       uint16_t **mc_buf, CalcSubpelParamsFunc calc_subpel_params_func);
+
+// Where dst sits in plane's frame buffer, as (x, y); exits if it isn't in it.
+static void locate(const MACROBLOCKD *xd, int plane, const uint16_t *dst, int stride, int *x, int *y) {
+  const YV12_BUFFER_CONFIG *buf = xd->cur_buf;
+  const ptrdiff_t off = dst - buf->buffers[plane];
+  if (stride != buf->strides[plane > 0] || off < 0) {
+    fprintf(stderr, "a block outside the frame buffer\n");
+    exit(1);
+  }
+  *x = (int)(off % stride);
+  *y = (int)(off / stride);
+}
+
+void __wrap_av2_predict_intra_block_facade(const AV2_COMMON *cm, MACROBLOCKD *xd, int plane, int blk_col,
+                                          int blk_row, TX_SIZE tx_size) {
+  __real_av2_predict_intra_block_facade(cm, xd, plane, blk_col, blk_row, tx_size);
+  const MB_MODE_INFO *m = xd->mi[0];
+  const struct macroblockd_plane *pd = &xd->plane[plane];
+  const int stride = pd->dst.stride;
+  const uint16_t *dst = &pd->dst.buf[(blk_row * stride + blk_col) << MI_SIZE_LOG2];
+  int x, y;
+  locate(xd, plane, dst, stride, &x, &y);
+  const int mode = plane == 0 ? m->mode : get_uv_mode(m->uv_mode);
+  printf("intra %d %d %d %d %d %d %d %d %d %d\n", plane, x, y, (int)tx_size, mode, m->angle_delta[plane > 0],
+         m->palette_mode_info.palette_size[plane > 0], plane == 0 ? m->mrl_index : 0,
+         plane > 0 && m->uv_mode == UV_CFL_PRED ? m->cfl_idx : -1, plane == 0 ? m->use_intra_dip : 0);
+  samples("pred", dst, stride, tx_size_wide[tx_size], tx_size_high[tx_size]);
+}
+
+void __wrap_av2_build_inter_predictors(const AV2_COMMON *cm, MACROBLOCKD *xd, int plane, MB_MODE_INFO *mi,
+                                       const BUFFER_SET *dst_orig, int build_for_refine_mv_only,
+                                       int build_for_decode, int bw, int bh, int mi_x, int mi_y,
+                                       uint16_t **mc_buf, CalcSubpelParamsFunc calc_subpel_params_func) {
+  __real_av2_build_inter_predictors(cm, xd, plane, mi, dst_orig, build_for_refine_mv_only, build_for_decode, bw,
+                                    bh, mi_x, mi_y, mc_buf, calc_subpel_params_func);
+  const struct macroblockd_plane *pd = &xd->plane[plane];
+  int x, y;
+  locate(xd, plane, pd->dst.buf, pd->dst.stride, &x, &y);
+  printf("inter %d %d %d %d %d\n", plane, x, y, bw, bh);
+  samples("pred", pd->dst.buf, pd->dst.stride, bw, bh);
+}
+
+bool __real_av2_build_morph_pred(const AV2_COMMON *const cm, MACROBLOCKD *const xd, const BLOCK_SIZE bsize,
+                                 const int mi_row, const int mi_col);
+
+bool __wrap_av2_build_morph_pred(const AV2_COMMON *const cm, MACROBLOCKD *const xd, const BLOCK_SIZE bsize,
+                                 const int mi_row, const int mi_col) {
+  const bool ok = __real_av2_build_morph_pred(cm, xd, bsize, mi_row, mi_col);
+  const struct macroblockd_plane *pd = &xd->plane[0];
+  int x, y;
+  locate(xd, 0, pd->dst.buf, pd->dst.stride, &x, &y);
+  printf("morph 0 %d %d %d %d\n", x, y, block_size_wide[bsize], block_size_high[bsize]);
+  samples("pred", pd->dst.buf, pd->dst.stride, block_size_wide[bsize], block_size_high[bsize]);
+  return ok;
 }
 
 void __wrap_av2_inverse_transform_block(const MACROBLOCKD *xd, const tran_low_t *dqcoeff, int plane,

@@ -133,6 +133,8 @@ pub(crate) struct Xd {
     pub neighbors_lb: [Option<usize>; MAX_NUM_NEIGHBORS],
     pub chroma_above: Option<usize>,
     pub chroma_left: Option<usize>,
+    pub chroma_up_available: bool,
+    pub chroma_left_available: bool,
     pub is_chroma_ref: bool,
     /// In 1/8 pel, as GET_MV_SUBPEL gives them.
     pub mb_to_right_edge: i64,
@@ -160,7 +162,7 @@ fn neg_deinterleave(diff: i64, r: i64, max: i64) -> i64 {
     }
 }
 
-impl FrameParse<'_> {
+impl FrameParse<'_, '_> {
     /// decode_mbmi_block's set_offsets: point the grid at this block's record
     /// and find its neighbours (set_mi_row_col).
     #[allow(clippy::too_many_arguments)]
@@ -256,6 +258,8 @@ impl FrameParse<'_> {
         xd.is_chroma_ref = info.is_chroma_ref;
         let chroma_left_avail = info.mi_col_base > t.mi_col_start;
         let chroma_up_avail = info.mi_row_base > t.mi_row_start;
+        xd.chroma_left_available = chroma_left_avail;
+        xd.chroma_up_available = chroma_up_avail;
         if xd.is_chroma_ref {
             let base_r = info.mi_row_base as isize;
             let base_c = info.mi_col_base as isize;
@@ -1202,6 +1206,19 @@ impl FrameParse<'_> {
             }
             prev_flag = flag;
         }
+        // decode_color_map_tokens' last step: the samples past the frame's
+        // edge repeat the last column, then the last row.
+        for r in 0..rows {
+            let v = *map.at(r * w + cols - 1)?;
+            map.get_mut(r * w + cols..r * w + w).ok_or(Error::Invalid("palette map"))?.fill(v);
+        }
+        for r in rows..h {
+            let (src, dst) = map.split_at_mut(r * w);
+            dst.get_mut(..w)
+                .ok_or(Error::Invalid("palette map"))?
+                .copy_from_slice(src.get((rows - 1) * w..rows * w).ok_or(Error::Invalid("palette map"))?);
+        }
+        self.palette_map = map;
         Ok(())
     }
 

@@ -14,7 +14,9 @@
 //! parse (partitions, modes and coefficients), dequantization (what
 //! [`recon::transform_blocks`] returns is what AVM's inverse transform
 //! receives, block for block) and the inverse transforms ([`itx::residual`]).
-//! Intra prediction comes next, then the loop filters.
+//! It also reconstructs as it parses ([`recon::reconstruct`]): intra
+//! prediction is built except for chroma from luma, and intra block copy
+//! comes with it. Then the loop filters.
 
 #![forbid(unsafe_code)]
 
@@ -33,6 +35,7 @@ pub mod dump;
 pub mod entropy;
 pub mod error;
 pub mod frame;
+mod intra;
 pub mod itx;
 pub mod obu;
 pub mod parse;
@@ -147,7 +150,7 @@ impl Picture {
 /// AVM.
 pub fn decode_obus(stream: &[u8]) -> Result<(Headers, Picture)> {
     let (headers, group) = parse_obus(stream)?;
-    parse::parse_tiles(&headers, group.data, None)?;
+    parse::parse_tiles(&headers, group.data, None, None)?;
     let (width, height) = headers.output_size();
     let s = &headers.seq;
     let mut pic = Picture {

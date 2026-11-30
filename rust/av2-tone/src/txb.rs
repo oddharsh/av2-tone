@@ -215,7 +215,7 @@ pub(crate) fn tcq_next(state: i32, level: usize) -> i32 {
     (mode << 8) | NEXT.get(s).and_then(|n| n.get(level & 1)).copied().unwrap_or(0)
 }
 
-impl FrameParse<'_> {
+impl FrameParse<'_, '_> {
     /// read_low_range: up to COEFF_BASE_RANGE more, three at a time.
     fn low_range<const R: usize>(&self, ts: &mut TileState, f: &crate::cdf::Cdf<R>, idx: [usize; R]) -> Result<usize> {
         let mut br = 0;

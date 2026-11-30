@@ -18,7 +18,7 @@ number below describes the pinned AVM and can move when the pin does.
 | `metal/` | AV2's GDF loop filter on the Apple GPU |
 | `fixture/` | a deterministic synthetic test frame, so nothing here depends on a photo |
 | `demo/` | encodes your photo as AV1 and AV2 at the same byte count, races the encoders and decoders on it, and shows both on a local page. [Usage](demo/README.md) |
-| `rust/` | `av2-tone`, a safe-Rust still-image decoder, and its harness against pristine AVM. It parses every symbol and turns every transform block into its residual, but doesn't predict, so it produces no pixels yet. [Details](rust/README.md) |
+| `rust/` | `av2-tone`, a safe-Rust still-image decoder, and its harness against pristine AVM. It parses every symbol, dequantizes and inverse-transforms every block, and predicts every intra block but chroma from luma. Block copy and the loop filters come next, so it outputs no pixels yet. [Details](rust/README.md) |
 
 ## Build
 
@@ -77,9 +77,12 @@ Against pristine AVM 1.0.0:
 | tile parse | AVM's own symbol trace on all 57: 5,614,124 symbols across 107 read sites | matches |
 | dequantization (TCQ, quantization matrices, CCTX) | every transform block's coefficients as they reach AVM's inverse transform, on all 57: 32,667 blocks | matches |
 | inverse transforms (IST, then DCT, ADST, flipped ADST and identity, 4 to 64 points) | AVM's prediction plus av2-tone's residual against AVM's reconstruction, every sample of all 32,667 blocks | matches |
+| intra prediction (DC, V, H, smooth, Paeth, every directional angle with IBP, edge filters and MRL, palette) | each prediction against AVM's, fed AVM's own neighbours: 30,830 predictions on all 57 | matches |
+| chroma from luma (CFL, its derived form, MHCCP) and intra block copy | 4,290 and 11,884 steps on all 57 | not built yet |
 | reconstruction | pixels | not built yet |
 
-Next: intra prediction, then deblocking, CDEF, CCSO, GDF and loop restoration.
+Next: chroma from luma and intra block copy, then deblocking, CDEF, CCSO,
+GDF and loop restoration.
 
 ## Results
 
