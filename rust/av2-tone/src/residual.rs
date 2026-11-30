@@ -50,7 +50,7 @@ pub(crate) struct TxbCtx {
 
 /// get_uv_mode. A function-local table in blockd.h, so not generated:
 /// every UV mode is its luma mode, except CFL, which is DC.
-fn uv_to_y_mode(mode: usize) -> Result<usize> {
+pub(crate) fn uv_to_y_mode(mode: usize) -> Result<usize> {
     match mode {
         m if m < UV_CFL_PRED => Ok(m),
         UV_CFL_PRED => Ok(DC_PRED),
@@ -166,8 +166,8 @@ fn skip_parsing(row: usize, col: usize, ss_x: usize, ss_y: usize) -> bool {
     (ss_x == 1 && col & 16 != 0) || (ss_y == 1 && row & 16 != 0)
 }
 
-impl FrameParse<'_> {
-    fn ss(&self, plane: usize) -> (usize, usize) {
+impl FrameParse<'_, '_> {
+    pub(crate) fn ss(&self, plane: usize) -> (usize, usize) {
         if plane == 0 { (0, 0) } else { (self.f.ss_x, self.f.ss_y) }
     }
 
@@ -305,11 +305,16 @@ impl FrameParse<'_> {
         Ok(())
     }
 
-    /// decode_token_recon_block's parse: every transform block, 64x64 unit
-    /// by 64x64 unit (in 128x128 groups), luma then chroma within each unit.
+    /// decode_token_recon_block: every transform block, 64x64 unit by 64x64
+    /// unit (in 128x128 groups), luma then chroma within each unit, each
+    /// read, predicted and reconstructed in AVM's order. An intra-block-copy
+    /// block is predicted whole first.
     fn read_tokens(&mut self, ts: &mut TileState, xd: &Xd, bsize: usize, inter: bool, skip: bool) -> Result<()> {
-        if inter && skip {
-            return Ok(());
+        if inter {
+            self.predict_inter(xd)?;
+            if skip {
+                return Ok(());
+            }
         }
         let start = usize::from(self.tree_type == CHROMA_PART);
         let end = if self.tree_type == LUMA_PART { 1 } else { self.num_planes() };
@@ -329,7 +334,8 @@ impl FrameParse<'_> {
                             if inter {
                                 self.inter_unit(ts, xd, plane, row, col)?;
                             } else {
-                                self.intra_unit(ts, xd, plane, row, col, skip)?;
+                                let last = row + mu_h >= max_h && col + mu_w >= max_w;
+                                self.intra_unit(ts, xd, plane, row, col, skip, last)?;
                             }
                         }
                     }
@@ -339,7 +345,10 @@ impl FrameParse<'_> {
         Ok(())
     }
 
-    /// One plane of one 64x64 unit of an intra block.
+    /// One plane of one 64x64 unit of an intra block. `last` says this is
+    /// the block's last unit, where a CFL block's chroma waits to be
+    /// reconstructed until all of its luma is.
+    #[allow(clippy::too_many_arguments)]
     fn intra_unit(
         &mut self,
         ts: &mut TileState,
@@ -348,6 +357,7 @@ impl FrameParse<'_> {
         row: usize,
         col: usize,
         skip: bool,
+        last: bool,
     ) -> Result<()> {
         let pb = self.mb_plane_bsize(xd, plane)?;
         let (unit_h, unit_w) = self.unit_end(xd, pb, plane, row, col)?;
@@ -355,9 +365,12 @@ impl FrameParse<'_> {
         // TX_PARTITION_NONE). Chroma: av2_get_tx_size, the largest that fits.
         let tx = t(&MAX_TXSIZE_RECT_LOOKUP, pb)?;
         if plane == 0 {
-            if row < unit_h && col < unit_w && !skip {
-                let coded = self.read_coeffs(ts, xd, 0, row, col, tx)?;
-                self.record(xd, 0, row, col, tx, coded)?;
+            if row < unit_h && col < unit_w {
+                if !skip {
+                    let coded = self.read_coeffs(ts, xd, 0, row, col, tx)?;
+                    self.record(xd, 0, row, col, tx, coded)?;
+                }
+                self.predict_and_reconstruct(xd, 0, row, col, tx)?;
             }
             return Ok(());
         }
@@ -366,14 +379,107 @@ impl FrameParse<'_> {
             return Ok(()); // read together with V
         }
         let (sx, sy) = self.ss(plane);
-        if skip || skip_parsing(row, col, sx, sy) {
-            return Ok(());
-        }
+        let parse = !skip_parsing(row, col, sx, sy);
+        let cfl = self.grid.mi(xd.cur)?.uv_mode == UV_CFL_PRED;
+        let recon = if cfl { last } else { parse };
         let (step_r, step_c) = (t(&TX_SIZE_HIGH_UNIT, tx)?, t(&TX_SIZE_WIDE_UNIT, tx)?);
         for blk_row in ((row >> sy)..unit_h).step_by(step_r) {
             for blk_col in ((col >> sx)..unit_w).step_by(step_c) {
-                self.chroma_coeffs(ts, xd, plane, cctx, blk_row, blk_col, tx)?;
+                if parse && !skip {
+                    self.chroma_coeffs(ts, xd, plane, cctx, blk_row, blk_col, tx)?;
+                }
+                if recon {
+                    let planes: &[usize] = if plane == 2 && cctx { &[1, 2] } else { &[plane] };
+                    for &p in planes {
+                        self.predict_and_reconstruct(xd, p, blk_row & 0xf0, blk_col & 0xf0, tx)?;
+                    }
+                }
             }
+        }
+        Ok(())
+    }
+
+    /// predict_and_reconstruct_intra_block: the prediction, then the residual
+    /// read for this plane, if any.
+    fn predict_and_reconstruct(&mut self, xd: &Xd, plane: usize, row: usize, col: usize, tx: usize) -> Result<()> {
+        self.predict_intra(xd, plane, row, col, tx)?;
+        self.reconstruct_pending(plane)
+    }
+
+    /// Adds the residual of the transform block read last in `plane`.
+    fn reconstruct_pending(&mut self, plane: usize) -> Result<()> {
+        let Some(b) = self.pending.at_mut(plane)?.take() else { return Ok(()) };
+        let bd = self.h.seq.bit_depth;
+        let res = crate::itx::residual(&b, bd)?;
+        let tx = usize::from(b.tx_size);
+        let (w, h) = (t(&TX_SIZE_WIDE, tx)?, t(&TX_SIZE_HIGH, tx)?);
+        let (x, y) = (b.x as usize, b.y as usize);
+        let max = (1i32 << bd) - 1;
+        let p = self.frame.plane_mut(plane)?;
+        for r in 0..h {
+            for c in 0..w {
+                let v = i32::from(p.get(x + c, y + r)?) + *res.at(r * w + c)?;
+                p.set(x + c, y + r, v.clamp(0, max) as u16)?;
+            }
+        }
+        self.emit(crate::recon::Event {
+            step: crate::recon::Step::Residual,
+            plane: plane as u8,
+            x: b.x,
+            y: b.y,
+            w: w as u32,
+            h: h as u32,
+            what: "residual",
+            built: true,
+        })
+    }
+
+    /// dec_build_inter_predictor for an intra-block-copy block: each plane's
+    /// prediction, then morph's rescaling of luma. Not built yet: each step
+    /// reports itself, and the frame is left as it was.
+    fn predict_inter(&mut self, xd: &Xd) -> Result<()> {
+        let m = self.grid.mi(xd.cur)?.clone();
+        for plane in 0..self.num_planes() {
+            if plane > 0 && !xd.is_chroma_ref {
+                break;
+            }
+            let (sx, sy) = self.ss(plane);
+            let (x, y, w, h) = if plane > 0 {
+                let cr = m.chroma_ref;
+                (
+                    (cr.mi_col_base >> sx) << MI_SIZE_LOG2,
+                    (cr.mi_row_base >> sy) << MI_SIZE_LOG2,
+                    (t(&BLOCK_SIZE_WIDE, cr.bsize_base)? >> sx).max(4),
+                    (t(&BLOCK_SIZE_HIGH, cr.bsize_base)? >> sy).max(4),
+                )
+            } else {
+                let b = m.sb_type[0];
+                (xd.mi_col << MI_SIZE_LOG2, xd.mi_row << MI_SIZE_LOG2, t(&BLOCK_SIZE_WIDE, b)?, t(&BLOCK_SIZE_HIGH, b)?)
+            };
+            let step = crate::recon::Step::Inter;
+            self.emit(crate::recon::Event {
+                step,
+                plane: plane as u8,
+                x: x as u32,
+                y: y as u32,
+                w: w as u32,
+                h: h as u32,
+                what: "intrabc",
+                built: false,
+            })?;
+        }
+        if m.morph_pred {
+            let b = m.sb_type[0];
+            self.emit(crate::recon::Event {
+                step: crate::recon::Step::Morph,
+                plane: 0,
+                x: (xd.mi_col << MI_SIZE_LOG2) as u32,
+                y: (xd.mi_row << MI_SIZE_LOG2) as u32,
+                w: t(&BLOCK_SIZE_WIDE, b)? as u32,
+                h: t(&BLOCK_SIZE_HIGH, b)? as u32,
+                what: "morph",
+                built: false,
+            })?;
         }
         Ok(())
     }
@@ -404,8 +510,13 @@ impl FrameParse<'_> {
                 if plane == 0 {
                     let coded = self.read_coeffs(ts, xd, 0, blk_row, blk_col, tx)?;
                     self.record(xd, 0, blk_row, blk_col, tx, coded)?;
+                    self.reconstruct_pending(0)?;
                 } else {
                     self.chroma_coeffs(ts, xd, plane, cctx, blk_row, blk_col, tx)?;
+                    let planes: &[usize] = if plane == 2 && cctx { &[1, 2] } else { &[plane] };
+                    for &p in planes {
+                        self.reconstruct_pending(p)?;
+                    }
                 }
             }
         }
@@ -458,9 +569,13 @@ impl FrameParse<'_> {
     }
 
     /// Keeps a coded transform block for reconstruction, placed in its plane
-    /// as mi_to_pixel_loc places it.
+    /// as mi_to_pixel_loc places it: in the frame's list, and as the plane's
+    /// pending block until its residual is added.
     fn record(&mut self, xd: &Xd, plane: usize, row: usize, col: usize, tx: usize, coded: Option<Coded>) -> Result<()> {
         let Some(c) = coded.filter(|c| c.eob > 0) else { return Ok(()) };
+        if self.pending.at(plane)?.is_some() {
+            return Err(Error::Invalid("a transform block read before the last was reconstructed"));
+        }
         let (sx, sy) = self.ss(plane);
         let m = self.grid.mi(xd.cur)?;
         let (mode, inter) = (intra_mode(m, plane)? as u8, m.is_inter(self.tree_type));
@@ -481,6 +596,7 @@ impl FrameParse<'_> {
             mode,
             inter,
         });
+        *self.pending.at_mut(plane)? = self.blocks.last().cloned();
         Ok(())
     }
 

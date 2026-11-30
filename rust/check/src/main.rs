@@ -40,6 +40,17 @@
 //!
 //!   cargo run --release -p av2-check -- [--oracle <path>] --recon <dir>...
 //!
+//! --intra replays AVM's reconstruction step by step: every intra
+//! prediction, every intra-block-copy prediction and morph, and every
+//! residual, in decode order, as av2xform dumps them. av2-tone decodes with a
+//! hook that sees each step as it lands; the step must be AVM's next one (the
+//! same kind, plane, place and size), its samples must equal AVM's, and then
+//! AVM's samples overwrite them, so that every prediction is checked against
+//! exactly the neighbours AVM used. A predictor av2-tone hasn't built yet is
+//! counted and skipped, not failed; any difference or order mismatch fails.
+//!
+//!   cargo run --release -p av2-check -- [--oracle <path>] --intra <dir>...
+//!
 //! Exits 1 on any difference, any decode error, or any panic in av2-tone (a
 //! panic is a bug: the decoder must return an error instead). --headers lets
 //! pixel differences through, for while reconstruction is still being built;
@@ -559,6 +570,196 @@ fn dequant(xform: &Path, files: &BTreeMap<PathBuf, PathBuf>, work: &Path, recon:
     if failed || checked == 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
+/// One step of AVM's reconstruction, from av2xform: what it wrote where.
+struct AvmStep {
+    step: av2_tone::recon::Step,
+    plane: u8,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    samples: Vec<u16>,
+    /// av2xform's description of an intra call (mode, palette, MRL, CFL).
+    info: String,
+}
+
+fn run_steps(bin: &Path, obu: &Path) -> Result<Vec<AvmStep>, String> {
+    use av2_tone::recon::Step;
+    let out = Command::new(bin).arg(obu).output().map_err(|e| format!("{}: {e}", bin.display()))?;
+    if !out.status.success() {
+        return Err(format!("av2xform: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut steps = Vec::new();
+    let mut lines = text.lines();
+    let nums = |l: &str| -> Result<Vec<i64>, String> {
+        l.split(' ').skip(1).map(|v| v.parse().map_err(|_| format!("av2xform: unreadable line {l:.60}"))).collect()
+    };
+    let samples = |l: Option<&str>, key: &str| -> Result<Vec<u16>, String> {
+        let l = l.ok_or_else(|| format!("av2xform: a step without its {key} line"))?;
+        if !l.starts_with(key) {
+            return Err(format!("av2xform: expected a {key} line"));
+        }
+        l.split(' ').skip(1).map(|v| v.parse().map_err(|_| "av2xform: unreadable sample".to_string())).collect()
+    };
+    while let Some(line) = lines.next() {
+        let kind = line.split(' ').next().unwrap_or("");
+        let step = match kind {
+            "intra" => Step::Intra,
+            "inter" => Step::Inter,
+            "morph" => Step::Morph,
+            "txb" => Step::Residual,
+            _ => continue,
+        };
+        let f = nums(line)?;
+        let field = |i: usize| f.get(i).copied().ok_or_else(|| format!("av2xform: short line {line:.60}"));
+        let (plane, x, y) = (field(0)? as u8, field(1)? as u32, field(2)? as u32);
+        let (w, h, px) = match step {
+            Step::Intra => {
+                let tx = field(3)? as usize;
+                let (w, h) = (av2_tone::avm_defs::TX_SIZE_WIDE[tx], av2_tone::avm_defs::TX_SIZE_HIGH[tx]);
+                (u32::from(w), u32::from(h), samples(lines.next(), "pred")?)
+            }
+            Step::Residual => {
+                let tx = field(3)? as usize;
+                let (w, h) = (av2_tone::avm_defs::TX_SIZE_WIDE[tx], av2_tone::avm_defs::TX_SIZE_HIGH[tx]);
+                let _dq = lines.next();
+                let _pred = lines.next();
+                let recon = samples(lines.next(), "recon")?;
+                // AVM's inverse transform returns at once for eob 0.
+                if field(5)? == 0 {
+                    continue;
+                }
+                (u32::from(w), u32::from(h), recon)
+            }
+            _ => (field(3)? as u32, field(4)? as u32, samples(lines.next(), "pred")?),
+        };
+        steps.push(AvmStep { step, plane, x, y, w, h, samples: px, info: line.to_string() });
+    }
+    Ok(steps)
+}
+
+/// --intra's tally for one kind of step: blocks av2-tone built that match,
+/// that don't, and that it left unbuilt.
+#[derive(Default)]
+struct Tally {
+    same: usize,
+    differ: usize,
+    unbuilt: usize,
+    first: Option<String>,
+}
+
+fn intra(xform: &Path, files: &BTreeMap<PathBuf, PathBuf>, work: &Path) -> ExitCode {
+    use av2_tone::recon::{Event, Frame};
+    let mut tallies: BTreeMap<&'static str, Tally> = BTreeMap::new();
+    let (mut checked, mut failed) = (0, false);
+    for path in files.values() {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let Ok(obu) = std::fs::read(path)
+            .map_err(|e| e.to_string())
+            .and_then(|f| av2_tone::avif::primary_item(&f).map_err(|e| e.to_string()))
+        else {
+            continue;
+        };
+        checked += 1;
+        let obu_path = work.join("item.obu");
+        if std::fs::write(&obu_path, &obu).is_err() {
+            continue;
+        }
+        let avm = match run_steps(xform, &obu_path) {
+            Ok(a) => a,
+            Err(e) => {
+                println!("ERROR {name}: {e}");
+                failed = true;
+                continue;
+            }
+        };
+        let mut next = 0;
+        let (mut same, mut differ, mut unbuilt) = (0, 0, 0);
+        let mut order: Option<String> = None;
+        let mut hook = |e: &Event, frame: &mut Frame| -> av2_tone::Result<()> {
+            let Some(a) = avm.get(next) else {
+                order = Some(format!(
+                    "av2-tone has a {:?} step at plane {} ({}, {}) past AVM's last",
+                    e.step, e.plane, e.x, e.y
+                ));
+                return Err(av2_tone::Error::Invalid("step order"));
+            };
+            next += 1;
+            if (a.step, a.plane, a.x, a.y, a.w, a.h) != (e.step, e.plane, e.x, e.y, e.w, e.h) {
+                order = Some(format!(
+                    "step {next}: av2-tone {:?} plane {} ({}, {}) {}x{}, AVM {:?} plane {} ({}, {}) {}x{}",
+                    e.step, e.plane, e.x, e.y, e.w, e.h, a.step, a.plane, a.x, a.y, a.w, a.h
+                ));
+                return Err(av2_tone::Error::Invalid("step order"));
+            }
+            let plane = frame.plane_mut(e.plane as usize)?;
+            let (x, y, w, h) = (e.x as usize, e.y as usize, e.w as usize, e.h as usize);
+            let t = tallies.entry(e.what).or_default();
+            if !e.built {
+                t.unbuilt += 1;
+                unbuilt += 1;
+            } else {
+                let ours = plane.block(x, y, w, h)?;
+                if ours == a.samples {
+                    t.same += 1;
+                    same += 1;
+                } else {
+                    t.differ += 1;
+                    differ += 1;
+                    if t.first.is_none() {
+                        let i = ours.iter().zip(&a.samples).position(|(p, q)| p != q).unwrap_or(0);
+                        t.first = Some(format!(
+                            "{name}: plane {} ({x}, {y}) {w}x{h}, sample ({}, {}): av2-tone {}, AVM {}  [{}]",
+                            e.plane,
+                            i % w,
+                            i / w,
+                            ours.get(i).copied().unwrap_or(0),
+                            a.samples.get(i).copied().unwrap_or(0),
+                            a.info
+                        ));
+                    }
+                }
+            }
+            // From here on, every step starts from AVM's samples.
+            plane.put_block(x, y, w, h, &a.samples)
+        };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            av2_tone::recon::reconstruct(&obu, Some(&mut hook))
+        }));
+        let left = avm.len() - next.min(avm.len());
+        match r {
+            Ok(Ok(_)) if left == 0 => {}
+            Ok(Ok(_)) => order = order.or(Some(format!("AVM has {left} steps past av2-tone's last"))),
+            Ok(Err(e)) => order = order.or(Some(format!("av2-tone: {e}"))),
+            Err(_) => order = Some("av2-tone panicked, which is a bug".to_string()),
+        }
+        // A step av2-tone hasn't built is reported, not failed: AVM's samples
+        // stand in for it, and the steps after it are still checked.
+        if order.is_some() || differ > 0 {
+            failed = true;
+        }
+        println!("{name:44} {same} match, {differ} differ, {unbuilt} not built, of {} steps", avm.len());
+        if let Some(o) = order {
+            println!("    stopped: {o}");
+        }
+    }
+    println!("\n{:<14} {:>8} {:>8} {:>10}", "step", "match", "differ", "not built");
+    for (what, t) in &tallies {
+        println!("{what:<14} {:>8} {:>8} {:>10}", t.same, t.differ, t.unbuilt);
+    }
+    for t in tallies.values() {
+        if let Some(f) = &t.first {
+            println!("first difference: {f}");
+        }
+    }
+    let unbuilt: usize = tallies.values().map(|t| t.unbuilt).sum();
+    let differ: usize = tallies.values().map(|t| t.differ).sum();
+    let same: usize = tallies.values().map(|t| t.same).sum();
+    println!("{checked} files: {same} steps match AVM, {differ} differ, {unbuilt} not built yet");
+    if failed || checked == 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut oracle = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../build/av2oracle"));
@@ -567,6 +768,7 @@ fn main() -> ExitCode {
     let mut trace_mode = false;
     let mut dequant_mode = false;
     let mut recon_mode = false;
+    let mut intra_mode = false;
     let mut coverage = false;
     let mut ops = 4000;
     let mut dirs = Vec::new();
@@ -577,6 +779,7 @@ fn main() -> ExitCode {
             "--trace" => trace_mode = true,
             "--dequant" => dequant_mode = true,
             "--recon" => recon_mode = true,
+            "--intra" => intra_mode = true,
             "--coverage" => coverage = true,
             "--entropy" => entropy_streams = args.next().and_then(|n| n.parse::<u32>().ok()),
             "--ops" => ops = args.next().and_then(|n| n.parse().ok()).unwrap_or(ops),
@@ -615,6 +818,16 @@ fn main() -> ExitCode {
         }
     }
 
+    if intra_mode {
+        let xform = oracle.with_file_name("av2xform");
+        if !xform.exists() {
+            eprintln!("missing {}: run rust/oracle/build.sh (on a system whose linker has --wrap)", xform.display());
+            return ExitCode::from(2);
+        }
+        let code = intra(&xform, &files, &work);
+        let _ = std::fs::remove_dir_all(&work);
+        return code;
+    }
     if dequant_mode || recon_mode {
         let xform = oracle.with_file_name("av2xform");
         if !xform.exists() {

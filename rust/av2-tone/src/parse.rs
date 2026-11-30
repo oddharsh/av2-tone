@@ -34,15 +34,15 @@ pub(crate) struct TileRect {
 }
 
 /// A frame's parse state, shared by its tiles.
-pub(crate) struct FrameParse<'h> {
+pub(crate) struct FrameParse<'h, 'k> {
     pub(crate) h: &'h Headers,
     pub(crate) f: PartFrame,
     /// The frame's superblock size (a BLOCK_SIZE).
     pub(crate) sb_size: usize,
     pub(crate) mib_size: usize,
     sdp: bool,
-    enable_cfl: bool,
-    enable_mhccp: bool,
+    pub(crate) enable_cfl: bool,
+    pub(crate) enable_mhccp: bool,
     pctx: PartitionContexts,
     pub(crate) trees: PTrees,
     pub(crate) tree_type: usize,
@@ -70,6 +70,19 @@ pub(crate) struct FrameParse<'h> {
     pub(crate) dq: crate::dequant::Dequant,
     /// Every transform block coded so far, in decode order.
     pub(crate) blocks: Vec<crate::recon::TxBlock>,
+    /// The frame as reconstructed so far.
+    pub(crate) frame: crate::recon::Frame,
+    /// Called after every prediction and residual.
+    pub(crate) hook: Option<&'k mut crate::recon::Hook<'k>>,
+    /// xd->is_mi_coded, luma [0] and chroma [1]: which 4x4s of the current
+    /// superblock are decoded (1), outside the frame (2) or not yet (0),
+    /// mib_size wide.
+    pub(crate) mi_coded: [Vec<u8>; 2],
+    /// The current block's palette colour indices (luma), its width wide.
+    pub(crate) palette_map: Vec<u8>,
+    /// A chroma transform block read but not yet reconstructed: AVM holds a
+    /// CFL block's coefficients until its luma is complete.
+    pub(crate) pending: [Option<crate::recon::TxBlock>; 3],
 }
 
 /// One tile's reader and adapting CDFs.
@@ -78,8 +91,8 @@ pub(crate) struct TileState<'a> {
     pub fc: FrameContext,
 }
 
-impl<'h> FrameParse<'h> {
-    pub fn new(h: &'h Headers) -> Result<FrameParse<'h>> {
+impl<'h, 'k> FrameParse<'h, 'k> {
+    pub fn new(h: &'h Headers) -> Result<FrameParse<'h, 'k>> {
         let s = &h.seq;
         let fr = &h.frame;
         let sb_size = match fr.sb_size {
@@ -126,6 +139,11 @@ impl<'h> FrameParse<'h> {
             eob_u_flag: false,
             dq: crate::dequant::Dequant::new(h)?,
             blocks: Vec::new(),
+            frame: crate::recon::Frame::new(h),
+            hook: None,
+            mi_coded: [vec![0; MAX_MIB_SIZE * MAX_MIB_SIZE], vec![0; MAX_MIB_SIZE * MAX_MIB_SIZE]],
+            palette_map: Vec::new(),
+            pending: [None, None, None],
             grid,
             seg_map: vec![0; f.mi_rows * f.mi_cols],
             has_lossless_segment: lossless.iter().any(|&l| l),
@@ -161,6 +179,10 @@ impl<'h> FrameParse<'h> {
             self.ec.left = [[0; MAX_MIB_SIZE]; 3];
             let mut mi_col = col0;
             while mi_col < col1 {
+                // av2_reset_is_mi_coded_map
+                for m in &mut self.mi_coded {
+                    m.fill(0);
+                }
                 self.decode_partition_sb(t, mi_row, mi_col)?;
                 if t.r.has_overflowed() {
                     return Err(Error::Truncated("tile data"));
@@ -193,7 +215,8 @@ impl<'h> FrameParse<'h> {
         other: Option<usize>,
     ) -> Result<()> {
         if mi_row >= self.f.mi_rows || mi_col >= self.f.mi_cols {
-            return Ok(()); // av2_mark_block_as_pseudo_coded; nothing is read
+            // av2_mark_block_as_pseudo_coded; nothing is read
+            return self.mark_coded(mi_row, mi_col, bsize, 2);
         }
         if self.sdp && bsize == BLOCK_64X64 && self.tree_type == SHARED_PART {
             let other = other.ok_or(Error::Invalid("SDP chroma tree"))?;
@@ -528,20 +551,53 @@ impl<'h> FrameParse<'h> {
         }
         self.read_mode_info(t, &xd)?;
         self.read_palette_tokens(t, &xd)?;
-        self.read_residual(t, &xd)
+        self.read_residual(t, &xd)?;
+        self.mark_coded(mi_row, mi_col, bsize, 1)
+    }
+
+    /// av2_mark_block_as_coded (1) and av2_mark_block_as_pseudo_coded (2),
+    /// in the tree's map or, for a shared tree, both.
+    fn mark_coded(&mut self, mi_row: usize, mi_col: usize, bsize: usize, v: u8) -> Result<()> {
+        let sb = self.mib_size;
+        let (ro, co) = (mi_row & (sb - 1), mi_col & (sb - 1));
+        let maps: &[usize] = match self.tree_type {
+            LUMA_PART => &[0],
+            CHROMA_PART => &[1],
+            _ => &[0, 1],
+        };
+        for &k in maps {
+            let map = self.mi_coded.at_mut(k)?;
+            for r in 0..mi_h(bsize)? {
+                for c in 0..mi_w(bsize)? {
+                    *map.at_mut((ro + r) * sb + co + c)? = v;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Hands a finished step to the hook, if there is one.
+    pub(crate) fn emit(&mut self, e: crate::recon::Event) -> Result<()> {
+        match self.hook.as_mut() {
+            Some(h) => h(&e, &mut self.frame),
+            None => Ok(()),
+        }
     }
 }
 
 /// Parses every tile of the key frame, in AVM's order. With `trace`, records
 /// each symbol as AVM's accounting build would, carrying the block context
 /// across tiles as AVM's does.
-/// Parses every tile, returning the frame's transform blocks.
-pub(crate) fn parse_tiles(
+/// Returns the frame's transform blocks and its reconstruction, calling
+/// `hook` after every step of it.
+pub(crate) fn parse_tiles<'k>(
     h: &Headers,
     data: &[u8],
     mut trace: Option<&mut Vec<TraceSym>>,
-) -> Result<Vec<crate::recon::TxBlock>> {
+    hook: Option<&'k mut crate::recon::Hook<'k>>,
+) -> Result<(Vec<crate::recon::TxBlock>, crate::recon::Frame)> {
     let mut fp = FrameParse::new(h)?;
+    fp.hook = hook;
     let fc = FrameContext::default_for(h.frame.quant.base_qindex, h.seq.reduced_tx_part_set)?;
     let allow_update = !h.frame.disable_cdf_update;
     // AVM's accounting starts at mi (-1, -1), before any block sets it.
@@ -559,7 +615,7 @@ pub(crate) fn parse_tiles(
         }
         r?;
     }
-    Ok(fp.blocks)
+    Ok((fp.blocks, fp.frame))
 }
 
 /// What a traced parse produced: AVM-shaped symbol records for every tile, in
@@ -574,7 +630,7 @@ pub struct ParseTrace {
 pub fn trace_obus(stream: &[u8]) -> ParseTrace {
     let mut syms = Vec::new();
     let result =
-        crate::parse_obus(stream).and_then(|(h, group)| parse_tiles(&h, group.data, Some(&mut syms)).map(|_| ()));
+        crate::parse_obus(stream).and_then(|(h, group)| parse_tiles(&h, group.data, Some(&mut syms), None).map(|_| ()));
     ParseTrace { syms, result }
 }
 

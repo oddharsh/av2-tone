@@ -14,6 +14,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --entropy 30
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --trace --coverage rust/build/corpus
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --dequant rust/build/corpus
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --recon rust/build/corpus
+cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --intra rust/build/corpus
 bun rust/gen/cdf.ts           # regenerate the CDF tables (after oracle/build.sh)
 bun rust/gen/defs.ts          # regenerate AVM's constants and lookup tables
 ```
@@ -70,8 +71,24 @@ intra DIP. Speed 6 writes none of these.
   does) and the DCT tables have the symmetry the butterfly assumes. A unit
   test holds the tables to that. The data-driven transforms (DDTX, FDDT) are
   left out: AVM uses them only for inter blocks, and a key frame has none.
+- **Reconstruction, inline with the parse:** as AVM's `parse_decode_block`
+  does it, each transform block is predicted and its residual added before
+  the next is read, so a prediction sees exactly the neighbours AVM's does.
+  The order carries AVM's quirks: chroma under CFL waits for the block's
+  last 64x64 luma unit, and an intra-block-copy block is predicted whole
+  before any of its residual. A 4x4 map of what's decoded in the current
+  superblock (`is_mi_coded`) decides which above-right and below-left
+  samples exist.
+- **Intra prediction:** palette, DC (with IBP's blend), V, H, the three
+  smooth modes, Paeth, and every directional angle: the edge filters, the
+  4-tap interpolation luma uses and the 2-tap chroma uses, wide angles, IBP's
+  second prediction, and the multiple-reference-line builder with its
+  two-line average. Not yet: chroma from luma (CFL, its derived-alpha form
+  and MHCCP) and intra block copy with morph, which the decoder reports as
+  unbuilt and leaves untouched.
 
-The pixels don't match yet: intra prediction comes next.
+The pixels don't match yet: chroma from luma, intra block copy and the loop
+filters come next.
 
 ## How it's checked
 
@@ -122,6 +139,36 @@ IST fails 188 blocks, flipping its transpose 182, dropping the 1/sqrt(2)
 prescale 11,197, tiling 64-point sides instead of repeating samples 452,
 and dropping the rounding offset 29,028. Widening either clamp fails none:
 no block in the corpus reaches them, so they're ported but unverified.
+
+**`av2-check --intra`** checks prediction the same way. `av2xform` also
+wraps `av2_predict_intra_block_facade`, `av2_build_inter_predictors` and
+`av2_build_morph_pred`, so its dump is every step of AVM's reconstruction
+in decode order. av2-tone decodes with a hook that sees each step as it
+lands. The step has to be AVM's next one (same kind, plane, position and
+size) and its samples have to be AVM's; then the hook writes AVM's samples
+over it, so every prediction is checked against exactly the neighbours AVM
+used, and a mistake can't spill into the blocks after it. A predictor
+av2-tone hasn't built is counted and replaced by AVM's samples instead of
+failing the run. On all 57 stills, every one of the 79,671 steps lands in
+AVM's order, and the 30,830 intra predictions av2-tone builds match. Planted
+defects:
+
+| defect | predictions that fail |
+|---|---|
+| no edge filter | 2,867 |
+| no IBP on directional modes | 1,123 |
+| no IBP on DC | 6,492 |
+| 2-tap interpolation for luma too | 2,183 |
+| no above-right samples | 3,056 |
+| no below-left samples | 2,302 |
+| `is_mi_coded` ignored | 2,107 |
+| rectangular DC by division | 1,418 |
+| no two-line MRL average | 1,234 |
+| MRL's above row at a superblock top | 57 |
+| Paeth's tie toward the top | 0 |
+
+Paeth's tie-break never decides a sample in the corpus (no tie between
+distinct left and top values ever comes up), so it's ported but unverified.
 
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,
