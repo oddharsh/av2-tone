@@ -4,9 +4,8 @@
 //!
 //! Built: palette, DC (with IBP's blend), V, H, the three smooth modes,
 //! Paeth, and every directional angle, including the edge filters, IBP's
-//! second prediction, wide angles and multiple reference lines (MRL). Not
-//! yet: chroma from luma (CFL, its derived-alpha form and MHCCP), which
-//! report themselves unbuilt.
+//! second prediction, wide angles and multiple reference lines (MRL). Chroma
+//! from luma starts from this file's DC prediction and finishes in cfl.rs.
 //!
 //! AVM keeps each edge in a buffer with 32 samples of room before index 0
 //! (above-left and the samples past it); [`Edge`] does the same.
@@ -698,16 +697,19 @@ impl FrameParse<'_, '_> {
             what,
             built,
         };
+        let mut b = Block::new(txw, txh);
+        let mut what = self.predict_block(xd, &m, plane, blk_row, blk_col, tx, x0, y0, &mut b)?;
         if plane > 0 && m.uv_mode == UV_CFL_PRED && (self.enable_cfl || self.enable_mhccp) {
-            let what = match m.cfl_idx {
+            what = match m.cfl_idx {
                 0 => "cfl",
                 CFL_MULTI_PARAM => "mhccp",
                 _ => "cfl-derived",
             };
-            return self.emit(event(what, false));
+            // The DC prediction above, then the luma term on top of it.
+            if !self.predict_cfl(xd, &m, plane, blk_row, blk_col, tx, x0 as usize, y0 as usize, &mut b.d)? {
+                return self.emit(event(what, false));
+            }
         }
-        let mut b = Block::new(txw, txh);
-        let what = self.predict_block(xd, &m, plane, blk_row, blk_col, tx, x0, y0, &mut b)?;
         self.frame.plane_mut(plane)?.put_block(x0 as usize, y0 as usize, txw, txh, &b.d)?;
         self.emit(event(what, true))
     }
@@ -798,6 +800,7 @@ impl FrameParse<'_, '_> {
                 right_available,
                 tx,
                 plane,
+                (sx, sy),
                 row_off,
                 col_off,
                 xr,
@@ -818,6 +821,7 @@ impl FrameParse<'_, '_> {
                 have_left,
                 tx,
                 plane,
+                (sx, sy),
                 row_off,
                 col_off,
                 yd,
@@ -1248,7 +1252,7 @@ impl FrameParse<'_, '_> {
     /// has_top_right: whether the samples above and right of the transform
     /// block are decoded, and how many of them (`px`).
     #[allow(clippy::too_many_arguments)]
-    fn has_top_right(
+    pub(crate) fn has_top_right(
         &self,
         m: &Mi,
         bsize: usize,
@@ -1258,6 +1262,7 @@ impl FrameParse<'_, '_> {
         right_available: bool,
         tx: usize,
         plane: usize,
+        (sx, sy): (usize, usize),
         row_off: usize,
         col_off: usize,
         px_to_right: i64,
@@ -1267,7 +1272,6 @@ impl FrameParse<'_, '_> {
         if !top_available || !right_available {
             return Ok(false);
         }
-        let (sx, sy) = self.ss(plane);
         let bw_unit = t(&MI_SIZE_WIDE, bsize)?;
         let plane_bw_unit = (bw_unit >> sx).max(1);
         let tr_count = t(&TX_SIZE_WIDE_UNIT, tx)?;
@@ -1327,7 +1331,7 @@ impl FrameParse<'_, '_> {
 
     /// has_bottom_left: the same below and left.
     #[allow(clippy::too_many_arguments)]
-    fn has_bottom_left(
+    pub(crate) fn has_bottom_left(
         &self,
         m: &Mi,
         bsize: usize,
@@ -1337,6 +1341,7 @@ impl FrameParse<'_, '_> {
         left_available: bool,
         tx: usize,
         plane: usize,
+        (sx, sy): (usize, usize),
         row_off: usize,
         col_off: usize,
         px_to_bottom: i64,
@@ -1346,7 +1351,6 @@ impl FrameParse<'_, '_> {
         if !bottom_available || !left_available {
             return Ok(false);
         }
-        let (sx, sy) = self.ss(plane);
         let common = (t(&TX_SIZE_HIGH, tx)? as i64).min(px_to_bottom);
         if common <= 0 {
             return Ok(false);

@@ -20,7 +20,10 @@
 // flag the default CDFs depend on. Two more turn trellis quantization off,
 // which takes TCQ out of the sequence header: the only way a still gets
 // parity hiding, since AVM forces TCQ on for a single picture whenever the
-// sequence allows it. 57 files in all.
+// sequence allows it. The last two force chroma from luma's luma downsampling
+// filter to 0 and 1 (select-adaptive-ds): AVM's adaptive choice picks 2 for
+// every other 4:2:0 file here, so without them filters 0 and 1 would go
+// unchecked. 59 files in all.
 //
 // Deterministic: the fixture is seeded, the crop is fixed, 8-bit is the 10-bit
 // sample rounded once, and 4:2:0 chroma is the rounded mean of each 2x2.
@@ -168,6 +171,13 @@ for (const [tag, depth, qp] of [["8b420", 8, 40], ["10b444", 10, 105]] as const)
   jobs.push({
     name: `crop-${tag}-base-qp${qp}-notcq`, src: path.join(work, `crop-${tag}.y4m`), depth, qp, config: "base",
     args: [...BASE, ...SB128, "-d", String(depth), "-a", `qp=${qp}`, "-a", "enable-trellis-quant=0"],
+  });
+}
+
+for (const filter of [0, 1]) {
+  jobs.push({
+    name: `crop-10b420-base-qp40-dsfilter${filter}`, src: path.join(work, "crop-10b420.y4m"), depth: 10, qp: 40,
+    config: "base", args: [...BASE, ...SB128, "-d", "10", "-a", "qp=40", "-a", `select-adaptive-ds=${filter}`],
   });
 }
 

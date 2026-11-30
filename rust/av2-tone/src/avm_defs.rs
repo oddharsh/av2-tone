@@ -910,6 +910,11 @@ pub const DIR_MODES_0_90: usize = 17;
 pub const DIV_LUT_BITS: usize = 7;
 pub const DIV_LUT_PREC_BITS: usize = 9;
 pub const DIV_LUT_NUM: usize = 128;
+pub const CFL_ADD_BITS_ALPHA: usize = 5;
+pub const NUM_REF_SAM_CFL: usize = 8;
+pub const LINE_NUM: usize = 1;
+pub const MHCCP_NUM_PARAMS: usize = 3;
+pub const MHCCP_DECIM_BITS: usize = 16;
 
 // Tables
 
