@@ -26,8 +26,9 @@ const RESTORATION_UNITSIZE_MAX: u32 = 512;
 const CCSO_BLK_SIZE_LOG2: u32 = 8;
 const CCSO_BAND_NUM_LOG2: u32 = 6;
 const CCSO_OFFSET: [i32; 8] = [0, 1, -1, 3, -3, 7, -7, -10];
-const CCSO_QUANT_SZ: [[u16; 4]; 4] = [[16, 8, 32, 0], [56, 40, 64, 128], [48, 24, 96, 192], [80, 112, 160, 256]];
-const CCSO_EDGE_INTERVAL: [usize; 2] = [3, 2];
+pub(crate) const CCSO_QUANT_SZ: [[u16; 4]; 4] =
+    [[16, 8, 32, 0], [56, 40, 64, 128], [48, 24, 96, 192], [80, 112, 160, 256]];
+pub(crate) const CCSO_EDGE_INTERVAL: [usize; 2] = [3, 2];
 /// MAXQ_8_BITS, MAXQ_10_BITS, MAXQ.
 const fn max_qindex(bit_depth: u32) -> i32 {
     match bit_depth {

@@ -128,6 +128,8 @@ pub enum Step {
     Deblock,
     /// av2_cdef_frame: one whole plane after CDEF (8-aligned).
     Cdef,
+    /// ccso_frame: one whole plane after CCSO (8-aligned).
+    Ccso,
 }
 
 /// What the decoder just wrote into the frame.
@@ -157,7 +159,7 @@ pub fn transform_blocks(stream: &[u8]) -> Result<(crate::Headers, Vec<TxBlock>)>
     Ok((headers, blocks))
 }
 
-/// Decodes the key frame through deblocking and CDEF, calling `hook` after
+/// Decodes the key frame through deblocking, CDEF and CCSO, calling `hook` after
 /// every prediction, every residual and each filtered plane.
 pub fn reconstruct(stream: &[u8], hook: Option<&mut Hook<'_>>) -> Result<(crate::Headers, Vec<TxBlock>, Frame)> {
     let (headers, group) = crate::parse_obus(stream)?;

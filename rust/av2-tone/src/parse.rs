@@ -624,7 +624,12 @@ pub(crate) fn parse_tiles<'k>(
     }
     // The loop filters, in AVM's order.
     fp.deblock()?;
+    // CCSO reads the luma as deblocking left it.
+    let ccso_luma = fp.ccso_source()?;
     fp.cdef()?;
+    if let Some(luma) = ccso_luma {
+        fp.ccso(&luma)?;
+    }
     Ok((fp.blocks, fp.frame))
 }
 
