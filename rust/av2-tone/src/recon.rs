@@ -126,6 +126,8 @@ pub enum Step {
     Residual,
     /// av2_loop_filter_frame: one whole plane, deblocked (8-aligned).
     Deblock,
+    /// av2_cdef_frame: one whole plane after CDEF (8-aligned).
+    Cdef,
 }
 
 /// What the decoder just wrote into the frame.
@@ -155,8 +157,8 @@ pub fn transform_blocks(stream: &[u8]) -> Result<(crate::Headers, Vec<TxBlock>)>
     Ok((headers, blocks))
 }
 
-/// Decodes the key frame up to (not including) the loop filters, calling
-/// `hook` after every prediction and every residual.
+/// Decodes the key frame through deblocking and CDEF, calling `hook` after
+/// every prediction, every residual and each filtered plane.
 pub fn reconstruct(stream: &[u8], hook: Option<&mut Hook<'_>>) -> Result<(crate::Headers, Vec<TxBlock>, Frame)> {
     let (headers, group) = crate::parse_obus(stream)?;
     // Shortens the closure's lifetime to the borrow's, which Option<&mut>

@@ -115,9 +115,17 @@ intra DIP. Speed 6 writes none of these.
   ramp. It runs in AVM's order (each superblock's vertical edges, then the
   previous one's horizontal edges) and keeps AVM's caching of an edge's
   parameters along a block, which the corpus shows changes nothing.
+- **CDEF** (`cdef.rs`): each 64x64 filter block's strengths, from the index
+  the parse read into its first block; each 8x8's direction and variance
+  from its luma; the luma primary strength scaled by that variance; and
+  the kernel, which moves each sample toward its neighbours along the
+  direction and across it, every difference squeezed by `constrain`. AVM
+  filters in place through line and column buffers, but those buffers only
+  ever hand it unfiltered samples, with a sentinel outside the frame, so
+  the port filters from a copy of the deblocked frame with that border.
 
-With that, the frame is reconstructed and deblocked. The pixels don't match
-yet: CDEF, CCSO and GDF come next.
+With that, the frame is reconstructed, deblocked and CDEF-filtered. The
+pixels don't match yet: CCSO and GDF come next.
 
 ## How it's checked
 
@@ -251,6 +259,29 @@ files. Three rules never decide a sample in the corpus, so they're ported
 but unverified: the skip rule (it matters only inside a skipped block over
 64 samples), the length clip at the frame's edge, and averaging two sides'
 thresholds (every edge here has the same quantizer on both).
+
+It wraps `av2_cdef_frame` the same way: all 153 planes after CDEF (3 on
+each of the 51 stills that run it) match, fed or not. Planted defects:
+
+| defect | planes that differ |
+|---|---|
+| `constrain` not floored at 0 | 152 |
+| rounding without its step toward zero | 150 |
+| secondary strength 2 bumped by 1, as 3 is | 140 |
+| skipped 8x8s left out though the frame filters them | 128 |
+| chroma given a direction with no primary strength | 100 |
+| a tie in the direction search going to the later direction | 98 |
+| chroma damping not lowered by 1 | 97 |
+| the variance scaling rounding with 7, not 8 | 46 |
+| the primary taps picked before the bit-depth shift | 27 |
+| the clamp's lower bound dropped | 8 |
+| 0, not the sentinel, outside the frame | 3 |
+
+Unreached, so unverified: leaving skipped 8x8s out, and the strength
+index of -1 that comes with it (a single-picture stream fixes
+CDEF-on-skip at adaptive, and AVM's encoder always sets it); the
+variance cap; secondary strength 3 (it means 4); and the 4:2:2 and 4:4:0
+direction maps (the corpus has neither format).
 
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,

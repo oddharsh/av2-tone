@@ -40,6 +40,7 @@ const INCLUDES = [
   "av2/common/quant_common.h",
   "av2/common/seg_common.h",
   "av2/common/cdef_block.h",
+  "av2/common/cdef.h",
   "av2/common/ccso.h",
   "av2/common/gdf.h",
   "av2/common/secondary_tx.h",
@@ -52,7 +53,8 @@ const INCLUDES = [
 // Globals AVM defines in a .c file without declaring them in any header,
 // declared here so the probe can read them.
 const EXTERNS = `extern const uint8_t ibp_weights[5][16];
-extern const uint8_t size_to_weights_index[9];`;
+extern const uint8_t size_to_weights_index[9];
+extern const int av2_cdef_directions_padded[12][2];`;
 
 // #define constants to evaluate (the preprocessor erases macros, so they are
 // listed by name; the probe gives their values).
@@ -87,6 +89,7 @@ const DEFINES = [
   "REF_MV_BANK_LIST_NUM", "REF_MV_BANK_SIZE", "MAX_PR_NUM", "MAX_REF_MV_STACK_SIZE", "REF_CAT_LEVEL", "MVREF_COLS",
   "MV_BORDER", "INTRABC_DELAY_PIXELS", "MAX_RMB_SB_HITS", "DF_8_THRESH", "DF_6_THRESH", "FILT_8_THRESH_SHIFT",
   "MAX_DBL_FLT_LEN", "DF_SHIFT", "DF_Q_THRESH_SHIFT", "DF_DELTA_SCALE", "SUB_PU_THR_SHIFT",
+  "MI_SIZE_64X64", "CDEF_VBORDER", "CDEF_HBORDER", "CDEF_BSTRIDE", "CDEF_VERY_LARGE", "CDEF_SEC_STRENGTHS",
 ];
 
 // static const scalars, which #ifdef can't see; printed as plain constants.
@@ -180,6 +183,9 @@ const TABLES: [string, string][] = [
   ["W_MULT", "w_mult"],
   ["Q_THRESH_MULTS", "q_thresh_mults"],
   ["Q_FIRST", "q_first"],
+  ["CDEF_DIRECTIONS_PADDED", "av2_cdef_directions_padded"],
+  ["CDEF_PRI_TAPS", "av2_cdef_pri_taps"],
+  ["CDEF_SEC_TAPS", "av2_cdef_sec_taps"],
 ];
 
 function sh(cmd: string[], cwd?: string): string {

@@ -18,7 +18,7 @@ number below describes the pinned AVM and can move when the pin does.
 | `metal/` | AV2's GDF loop filter on the Apple GPU |
 | `fixture/` | a deterministic synthetic test frame, so nothing here depends on a photo |
 | `demo/` | encodes your photo as AV1 and AV2 at the same byte count, races the encoders and decoders on it, and shows both on a local page. [Usage](demo/README.md) |
-| `rust/` | `av2-tone`, a safe-Rust still-image decoder, and its harness against pristine AVM. It parses every symbol, reconstructs the whole frame bit for bit with AVM, and deblocks it. CDEF, CCSO and GDF come next, so it outputs no pixels yet. [Details](rust/README.md) |
+| `rust/` | `av2-tone`, a safe-Rust still-image decoder, and its harness against pristine AVM. It parses every symbol, reconstructs the whole frame bit for bit with AVM, then deblocks it and runs CDEF. CCSO and GDF come next, so it outputs no pixels yet. [Details](rust/README.md) |
 
 ## Build
 
@@ -82,9 +82,10 @@ Against pristine AVM 1.0.0:
 | intra block copy (its block vectors, the copy, morph's rescale) | the same way: 12,728 steps on all 59 | matches |
 | the frame before the loop filters | av2-tone decoding on its own samples, AVM's none: all 82,845 reconstruction steps on all 59 | matches |
 | deblocking | each plane as `av2_loop_filter_frame` leaves it, on the 36 stills that deblock: 108 planes | matches |
-| CDEF, CCSO, GDF, then pixels | | not built yet |
+| CDEF | each plane as `av2_cdef_frame` leaves it, on the 51 stills that run it: 153 planes | matches |
+| CCSO, GDF, then pixels | | not built yet |
 
-Next: CDEF, CCSO and GDF. (Loop restoration is outside the scope: speed 6
+Next: CCSO and GDF. (Loop restoration is outside the scope: speed 6
 never writes it.)
 
 ## Results

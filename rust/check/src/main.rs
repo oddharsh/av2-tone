@@ -42,9 +42,8 @@
 //!
 //! --intra replays AVM's reconstruction step by step: every intra
 //! prediction, every intra-block-copy prediction and morph, and every
-//! residual, in decode order, then each plane after deblocking, as av2xform
-//! dumps them. av2-tone decodes with a
-//! hook that sees each step as it lands; the step must be AVM's next one (the
+//! residual, in decode order, then each plane after deblocking and after
+//! CDEF, as av2xform dumps them. av2-tone decodes with a hook that sees each step as it lands; the step must be AVM's next one (the
 //! same kind, plane, place and size), its samples must equal AVM's, and then
 //! AVM's samples overwrite them, so that every prediction is checked against
 //! exactly the neighbours AVM used. A predictor av2-tone hasn't built yet is
@@ -613,6 +612,7 @@ fn run_steps(bin: &Path, obu: &Path) -> Result<Vec<AvmStep>, String> {
             "inter" => Step::Inter,
             "morph" => Step::Morph,
             "deblock" => Step::Deblock,
+            "cdef" => Step::Cdef,
             "txb" => Step::Residual,
             _ => continue,
         };
