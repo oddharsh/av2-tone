@@ -915,6 +915,15 @@ pub const NUM_REF_SAM_CFL: usize = 8;
 pub const LINE_NUM: usize = 1;
 pub const MHCCP_NUM_PARAMS: usize = 3;
 pub const MHCCP_DECIM_BITS: usize = 16;
+pub const REF_MV_BANK_LIST_NUM: usize = 9;
+pub const REF_MV_BANK_SIZE: usize = 4;
+pub const MAX_PR_NUM: usize = 16;
+pub const MAX_REF_MV_STACK_SIZE: usize = 6;
+pub const REF_CAT_LEVEL: usize = 0;
+pub const MVREF_COLS: usize = 2;
+pub const MV_BORDER: usize = 128;
+pub const INTRABC_DELAY_PIXELS: usize = 256;
+pub const MAX_RMB_SB_HITS: usize = 64;
 
 // Tables
 

@@ -83,6 +83,8 @@ pub(crate) struct FrameParse<'h, 'k> {
     /// A chroma transform block read but not yet reconstructed: AVM holds a
     /// CFL block's coefficients until its luma is complete.
     pub(crate) pending: [Option<crate::recon::TxBlock>; 3],
+    /// xd->ref_mv_bank: recent block vectors, reset each superblock row.
+    pub(crate) mv_bank: crate::mvref::RefMvBank,
 }
 
 /// One tile's reader and adapting CDFs.
@@ -144,6 +146,7 @@ impl<'h, 'k> FrameParse<'h, 'k> {
             mi_coded: [vec![0; MAX_MIB_SIZE * MAX_MIB_SIZE], vec![0; MAX_MIB_SIZE * MAX_MIB_SIZE]],
             palette_map: Vec::new(),
             pending: [None, None, None],
+            mv_bank: crate::mvref::RefMvBank::default(),
             grid,
             seg_map: vec![0; f.mi_rows * f.mi_cols],
             has_lossless_segment: lossless.iter().any(|&l| l),
@@ -177,12 +180,14 @@ impl<'h, 'k> FrameParse<'h, 'k> {
             // av2_zero_left_context
             self.pctx.left = [[0; MAX_MIB_SIZE]; 2];
             self.ec.left = [[0; MAX_MIB_SIZE]; 3];
+            self.mv_bank = crate::mvref::RefMvBank::default();
             let mut mi_col = col0;
             while mi_col < col1 {
                 // av2_reset_is_mi_coded_map
                 for m in &mut self.mi_coded {
                     m.fill(0);
                 }
+                self.mv_bank.reset_superblock();
                 self.decode_partition_sb(t, mi_row, mi_col)?;
                 if t.r.has_overflowed() {
                     return Err(Error::Truncated("tile data"));
@@ -550,6 +555,8 @@ impl<'h, 'k> FrameParse<'h, 'k> {
             m.sb_root_partition_info = sb_root;
         }
         self.read_mode_info(t, &xd)?;
+        // av2_read_mode_info's last step in an intra frame.
+        self.update_mv_bank(&xd)?;
         self.read_palette_tokens(t, &xd)?;
         self.read_residual(t, &xd)?;
         self.mark_coded(mi_row, mi_col, bsize, 1)

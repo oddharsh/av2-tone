@@ -18,7 +18,7 @@ number below describes the pinned AVM and can move when the pin does.
 | `metal/` | AV2's GDF loop filter on the Apple GPU |
 | `fixture/` | a deterministic synthetic test frame, so nothing here depends on a photo |
 | `demo/` | encodes your photo as AV1 and AV2 at the same byte count, races the encoders and decoders on it, and shows both on a local page. [Usage](demo/README.md) |
-| `rust/` | `av2-tone`, a safe-Rust still-image decoder, and its harness against pristine AVM. It parses every symbol, dequantizes and inverse-transforms every block, and runs every intra predictor, chroma from luma included. Block copy and the loop filters come next, so it outputs no pixels yet. [Details](rust/README.md) |
+| `rust/` | `av2-tone`, a safe-Rust still-image decoder, and its harness against pristine AVM. It parses every symbol and reconstructs the whole frame, bit for bit with AVM, up to the loop filters. Those come next, so it outputs no pixels yet. [Details](rust/README.md) |
 
 ## Build
 
@@ -79,11 +79,11 @@ Against pristine AVM 1.0.0:
 | inverse transforms (IST, then DCT, ADST, flipped ADST and identity, 4 to 64 points) | AVM's prediction plus av2-tone's residual against AVM's reconstruction, every sample of all 33,951 blocks | matches |
 | intra prediction (DC, V, H, smooth, Paeth, every directional angle with IBP, edge filters and MRL, palette) | each prediction against AVM's, fed AVM's own neighbours: 31,844 predictions on all 59 | matches |
 | chroma from luma (CFL, its derived-alpha form, MHCCP) | the same way: 4,322 predictions on all 59, all three luma downsampling filters | matches |
-| intra block copy and morph | 12,728 steps on all 59 | not built yet |
-| reconstruction | pixels | not built yet |
+| intra block copy (its block vectors, the copy, morph's rescale) | the same way: 12,728 steps on all 59 | matches |
+| the frame before the loop filters | av2-tone decoding on its own samples, AVM's none: all 82,845 reconstruction steps on all 59 | matches |
+| loop filters, then pixels | | not built yet |
 
-Next: intra block copy, then deblocking, CDEF, CCSO, GDF and loop
-restoration.
+Next: deblocking, CDEF, CCSO, GDF and loop restoration.
 
 ## Results
 

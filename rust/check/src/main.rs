@@ -49,7 +49,10 @@
 //! exactly the neighbours AVM used. A predictor av2-tone hasn't built yet is
 //! counted and skipped, not failed; any difference or order mismatch fails.
 //!
-//!   cargo run --release -p av2-check -- [--oracle <path>] --intra <dir>...
+//!   cargo run --release -p av2-check -- [--oracle <path>] --intra [--no-feed] <dir>...
+//!
+//! With --no-feed AVM's samples aren't written back: av2-tone reconstructs
+//! the whole frame from its own, and every step must still match.
 //!
 //! Exits 1 on any difference, any decode error, or any panic in av2-tone (a
 //! panic is a bug: the decoder must return an error instead). --headers lets
@@ -649,7 +652,7 @@ struct Tally {
     first: Option<String>,
 }
 
-fn intra(xform: &Path, files: &BTreeMap<PathBuf, PathBuf>, work: &Path) -> ExitCode {
+fn intra(xform: &Path, files: &BTreeMap<PathBuf, PathBuf>, work: &Path, feed: bool) -> ExitCode {
     use av2_tone::recon::{Event, Frame};
     let mut tallies: BTreeMap<&'static str, Tally> = BTreeMap::new();
     let (mut checked, mut failed) = (0, false);
@@ -721,8 +724,9 @@ fn intra(xform: &Path, files: &BTreeMap<PathBuf, PathBuf>, work: &Path) -> ExitC
                     }
                 }
             }
-            // From here on, every step starts from AVM's samples.
-            plane.put_block(x, y, w, h, &a.samples)
+            // From here on, every step starts from AVM's samples (unless
+            // --no-feed, which leaves av2-tone decoding from its own).
+            if feed { plane.put_block(x, y, w, h, &a.samples) } else { Ok(()) }
         };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             av2_tone::recon::reconstruct(&obu, Some(&mut hook))
@@ -769,6 +773,7 @@ fn main() -> ExitCode {
     let mut dequant_mode = false;
     let mut recon_mode = false;
     let mut intra_mode = false;
+    let mut feed = true;
     let mut coverage = false;
     let mut ops = 4000;
     let mut dirs = Vec::new();
@@ -780,6 +785,7 @@ fn main() -> ExitCode {
             "--dequant" => dequant_mode = true,
             "--recon" => recon_mode = true,
             "--intra" => intra_mode = true,
+            "--no-feed" => feed = false,
             "--coverage" => coverage = true,
             "--entropy" => entropy_streams = args.next().and_then(|n| n.parse::<u32>().ok()),
             "--ops" => ops = args.next().and_then(|n| n.parse().ok()).unwrap_or(ops),
@@ -824,7 +830,7 @@ fn main() -> ExitCode {
             eprintln!("missing {}: run rust/oracle/build.sh (on a system whose linker has --wrap)", xform.display());
             return ExitCode::from(2);
         }
-        let code = intra(&xform, &files, &work);
+        let code = intra(&xform, &files, &work, feed);
         let _ = std::fs::remove_dir_all(&work);
         return code;
     }

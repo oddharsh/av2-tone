@@ -27,6 +27,12 @@
 //                                       and -1 otherwise
 //   inter <plane> <x> <y> <w> <h>       av2_build_inter_predictors, which on
 //         then the w*h samples          a key frame means intra block copy
+//   refdv <mi_row> <mi_col> <count> <row>,<col> ...
+//                                       av2_find_mv_refs for an intra-block-
+//                                       copy block: the candidate vectors (in
+//                                       1/8 pel) the coded one is relative to
+//   inter's line also ends in the block's vector (row, col, 1/8 pel) and
+//   precision: ... <w> <h> <row> <col> <precision>
 //   morph 0 <x> <y> <w> <h>             av2_build_morph_pred, which rescales
 //         then the w*h samples          an intra-block-copy block's luma
 //                                       after it is copied
@@ -46,6 +52,7 @@
 #include "av2/common/blockd.h"
 #include "av2/common/idct.h"
 #include "av2/common/reconinter.h"
+#include "av2/common/mvref_common.h"
 #include "av2/common/reconintra.h"
 
 void __real_av2_inverse_transform_block(const MACROBLOCKD *xd, const tran_low_t *dqcoeff, int plane,
@@ -103,8 +110,36 @@ void __wrap_av2_build_inter_predictors(const AV2_COMMON *cm, MACROBLOCKD *xd, in
   const struct macroblockd_plane *pd = &xd->plane[plane];
   int x, y;
   locate(xd, plane, pd->dst.buf, pd->dst.stride, &x, &y);
-  printf("inter %d %d %d %d %d\n", plane, x, y, bw, bh);
+  printf("inter %d %d %d %d %d %d %d %d\n", plane, x, y, bw, bh, mi->mv[0].as_mv.row, mi->mv[0].as_mv.col,
+         (int)mi->pb_mv_precision);
   samples("pred", pd->dst.buf, pd->dst.stride, bw, bh);
+}
+
+void __real_av2_find_mv_refs(const AV2_COMMON *cm, const MACROBLOCKD *xd, MB_MODE_INFO *mi,
+                              MV_REFERENCE_FRAME ref_frame, uint8_t ref_mv_count[MODE_CTX_REF_FRAMES],
+                              CANDIDATE_MV ref_mv_stack[][MAX_REF_MV_STACK_SIZE],
+                              uint16_t ref_mv_weight[][MAX_REF_MV_STACK_SIZE],
+                              int_mv mv_ref_list[][MAX_MV_REF_CANDIDATES], int_mv *global_mvs,
+                              WARP_CANDIDATE warp_param_stack[][MAX_WARP_REF_CANDIDATES],
+                              int max_num_of_warp_candidates,
+                              uint8_t valid_num_warp_candidates[INTER_REFS_PER_FRAME]);
+
+void __wrap_av2_find_mv_refs(const AV2_COMMON *cm, const MACROBLOCKD *xd, MB_MODE_INFO *mi,
+                              MV_REFERENCE_FRAME ref_frame, uint8_t ref_mv_count[MODE_CTX_REF_FRAMES],
+                              CANDIDATE_MV ref_mv_stack[][MAX_REF_MV_STACK_SIZE],
+                              uint16_t ref_mv_weight[][MAX_REF_MV_STACK_SIZE],
+                              int_mv mv_ref_list[][MAX_MV_REF_CANDIDATES], int_mv *global_mvs,
+                              WARP_CANDIDATE warp_param_stack[][MAX_WARP_REF_CANDIDATES],
+                              int max_num_of_warp_candidates,
+                              uint8_t valid_num_warp_candidates[INTER_REFS_PER_FRAME]) {
+  __real_av2_find_mv_refs(cm, xd, mi, ref_frame, ref_mv_count, ref_mv_stack, ref_mv_weight, mv_ref_list,
+                          global_mvs, warp_param_stack, max_num_of_warp_candidates, valid_num_warp_candidates);
+  if (ref_frame != INTRA_FRAME) return;
+  const int n = ref_mv_count[INTRA_FRAME];
+  printf("refdv %d %d %d", xd->mi_row, xd->mi_col, n);
+  for (int i = 0; i < n && i < MAX_REF_MV_STACK_SIZE; i++)
+    printf(" %d,%d", ref_mv_stack[INTRA_FRAME][i].this_mv.as_mv.row, ref_mv_stack[INTRA_FRAME][i].this_mv.as_mv.col);
+  printf("\n");
 }
 
 bool __real_av2_build_morph_pred(const AV2_COMMON *const cm, MACROBLOCKD *const xd, const BLOCK_SIZE bsize,

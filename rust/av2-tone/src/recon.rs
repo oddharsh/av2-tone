@@ -7,7 +7,7 @@
 //! residual ([`crate::itx::residual`]) as AVM's prediction plus the residual
 //! against AVM's reconstruction (`av2-check --recon`); and each prediction
 //! against AVM's, fed AVM's own neighbours (`av2-check --intra`, through the
-//! [`Hook`] below).
+//! [`Hook`] below), or with `--no-feed` the whole frame from av2-tone's own.
 
 use crate::blk::At;
 use crate::error::{Error, Result};
