@@ -16,7 +16,8 @@
 //! receives, block for block) and the inverse transforms ([`itx::residual`]).
 //! It also reconstructs as it parses ([`recon::reconstruct`]): every intra
 //! predictor, chroma from luma and intra block copy included, then the
-//! deblocking filter, CDEF and CCSO. GDF comes next.
+//! deblocking filter, CDEF, CCSO and GDF. [`decode_obus`] returns the
+//! result, cut to its conformance window.
 
 #![forbid(unsafe_code)]
 
