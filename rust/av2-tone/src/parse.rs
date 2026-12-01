@@ -624,6 +624,7 @@ pub(crate) fn parse_tiles<'k>(
     }
     // The loop filters, in AVM's order.
     fp.deblock()?;
+    fp.cdef()?;
     Ok((fp.blocks, fp.frame))
 }
 

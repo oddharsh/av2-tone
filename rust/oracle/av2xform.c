@@ -36,6 +36,8 @@
 //   deblock <plane> 0 0 <w> <h>         av2_loop_filter_frame: each plane of
 //         then the w*h samples          the frame buffer (8-aligned) after
 //                                       deblocking
+//   cdef <plane> 0 0 <w> <h>            av2_cdef_frame: the same, after CDEF
+//         then the w*h samples
 //   morph 0 <x> <y> <w> <h>             av2_build_morph_pred, which rescales
 //         then the w*h samples          an intra-block-copy block's luma
 //                                       after it is copied
@@ -54,6 +56,7 @@
 #include "av2/common/av2_common_int.h"
 #include "av2/common/blockd.h"
 #include "av2/common/av2_loopfilter.h"
+#include "av2/common/cdef.h"
 #include "av2/common/idct.h"
 #include "av2/common/reconinter.h"
 #include "av2/common/mvref_common.h"
@@ -162,6 +165,15 @@ void __wrap_av2_loop_filter_frame(YV12_BUFFER_CONFIG *frame, AV2_COMMON *cm, MAC
                                   int plane_end, int partial_frame) {
   __real_av2_loop_filter_frame(frame, cm, xd, plane_start, plane_end, partial_frame);
   frame_planes("deblock", frame, av2_num_planes(cm));
+}
+
+void __real_av2_cdef_frame(YV12_BUFFER_CONFIG *frame, AV2_COMMON *cm, MACROBLOCKD *xd,
+                           cdef_init_fb_row_t cdef_init_fb_row_fn);
+
+void __wrap_av2_cdef_frame(YV12_BUFFER_CONFIG *frame, AV2_COMMON *cm, MACROBLOCKD *xd,
+                           cdef_init_fb_row_t cdef_init_fb_row_fn) {
+  __real_av2_cdef_frame(frame, cm, xd, cdef_init_fb_row_fn);
+  frame_planes("cdef", frame, av2_num_planes(cm));
 }
 
 bool __real_av2_build_morph_pred(const AV2_COMMON *const cm, MACROBLOCKD *const xd, const BLOCK_SIZE bsize,
