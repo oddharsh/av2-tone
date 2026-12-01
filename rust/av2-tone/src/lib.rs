@@ -15,8 +15,8 @@
 //! [`recon::transform_blocks`] returns is what AVM's inverse transform
 //! receives, block for block) and the inverse transforms ([`itx::residual`]).
 //! It also reconstructs as it parses ([`recon::reconstruct`]): every intra
-//! predictor, chroma from luma and intra block copy included, so the whole
-//! frame up to the loop filters, which come next.
+//! predictor, chroma from luma and intra block copy included, then the
+//! deblocking filter. CDEF, CCSO and GDF come next.
 
 #![forbid(unsafe_code)]
 
@@ -31,6 +31,7 @@ pub mod cdf;
 mod cfl;
 #[rustfmt::skip]
 pub mod cdf_tables;
+mod deblock;
 mod dequant;
 pub mod dump;
 pub mod entropy;

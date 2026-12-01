@@ -107,8 +107,17 @@ intra DIP. Speed 6 writes none of these.
   adaptive weighted prediction fits them, between the block's top and left
   neighbours and its reference's.
 
-With that, every step of the frame's reconstruction is built. The pixels
-don't match yet: the loop filters come next.
+- **Deblocking** (`deblock.rs`): AVM's edge decisions (the filter length
+  from the smaller transform on the two sides, shorter for chroma and at
+  superblock rows and tile columns; thresholds from each side's quantizer
+  and the frame's deltas) and its kernel, which picks how many samples to
+  move from the second derivatives across the edge and moves them along a
+  ramp. It runs in AVM's order (each superblock's vertical edges, then the
+  previous one's horizontal edges) and keeps AVM's caching of an edge's
+  parameters along a block, which the corpus shows changes nothing.
+
+With that, the frame is reconstructed and deblocked. The pixels don't match
+yet: CDEF, CCSO and GDF come next.
 
 ## How it's checked
 
@@ -231,6 +240,17 @@ its right-edge clamp, both only at the frame's edge.
 reconstructs the frame from its own, and on all 59 stills every one of the
 82,845 steps still matches. That's the whole frame before the loop filters,
 bit for bit.
+
+`av2xform` also wraps `av2_loop_filter_frame` and dumps every plane after
+it, so `--intra` holds the deblocked frame to AVM's too: all 108 deblocked
+planes (3 on each of the 36 stills that deblock) match, fed or not.
+Planted defects: no shorter filter at superblock rows fails 70 planes, no
+delta-q offsets 63, always the widest filter 68, no shorter chroma filter
+at tile columns 2, and ignoring the dual tree's chroma records stops 21
+files. Three rules never decide a sample in the corpus, so they're ported
+but unverified: the skip rule (it matters only inside a skipped block over
+64 samples), the length clip at the frame's edge, and averaging two sides'
+thresholds (every edge here has the same quantizer on both).
 
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,

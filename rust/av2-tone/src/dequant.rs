@@ -22,7 +22,7 @@ fn max_q(bit_depth: u32) -> i32 {
 }
 
 /// get_q: qlookup of the clamped index, with AVM's qindex-0 exception.
-fn get_q(qindex: i32, delta: i32, bit_depth: u32) -> Result<i32> {
+pub(crate) fn get_q(qindex: i32, delta: i32, bit_depth: u32) -> Result<i32> {
     if qindex == 0 && delta <= 0 {
         return Ok(*Q_LOOKUP.at(0)? as i32);
     }

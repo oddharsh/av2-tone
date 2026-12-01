@@ -33,6 +33,9 @@
 //                                       1/8 pel) the coded one is relative to
 //   inter's line also ends in the block's vector (row, col, 1/8 pel) and
 //   precision: ... <w> <h> <row> <col> <precision>
+//   deblock <plane> 0 0 <w> <h>         av2_loop_filter_frame: each plane of
+//         then the w*h samples          the frame buffer (8-aligned) after
+//                                       deblocking
 //   morph 0 <x> <y> <w> <h>             av2_build_morph_pred, which rescales
 //         then the w*h samples          an intra-block-copy block's luma
 //                                       after it is copied
@@ -50,6 +53,7 @@
 #include "avm/avmdx.h"
 #include "av2/common/av2_common_int.h"
 #include "av2/common/blockd.h"
+#include "av2/common/av2_loopfilter.h"
 #include "av2/common/idct.h"
 #include "av2/common/reconinter.h"
 #include "av2/common/mvref_common.h"
@@ -140,6 +144,24 @@ void __wrap_av2_find_mv_refs(const AV2_COMMON *cm, const MACROBLOCKD *xd, MB_MOD
   for (int i = 0; i < n && i < MAX_REF_MV_STACK_SIZE; i++)
     printf(" %d,%d", ref_mv_stack[INTRA_FRAME][i].this_mv.as_mv.row, ref_mv_stack[INTRA_FRAME][i].this_mv.as_mv.col);
   printf("\n");
+}
+
+void __real_av2_loop_filter_frame(YV12_BUFFER_CONFIG *frame, AV2_COMMON *cm, MACROBLOCKD *xd, int plane_start,
+                                  int plane_end, int partial_frame);
+
+// Every plane of the frame buffer, as a filter stage left it.
+static void frame_planes(const char *stage, const YV12_BUFFER_CONFIG *f, int num_planes) {
+  for (int p = 0; p < num_planes; p++) {
+    const int w = p ? f->uv_width : f->y_width, h = p ? f->uv_height : f->y_height;
+    printf("%s %d 0 0 %d %d\n", stage, p, w, h);
+    samples("pred", f->buffers[p], f->strides[p > 0], w, h);
+  }
+}
+
+void __wrap_av2_loop_filter_frame(YV12_BUFFER_CONFIG *frame, AV2_COMMON *cm, MACROBLOCKD *xd, int plane_start,
+                                  int plane_end, int partial_frame) {
+  __real_av2_loop_filter_frame(frame, cm, xd, plane_start, plane_end, partial_frame);
+  frame_planes("deblock", frame, av2_num_planes(cm));
 }
 
 bool __real_av2_build_morph_pred(const AV2_COMMON *const cm, MACROBLOCKD *const xd, const BLOCK_SIZE bsize,
