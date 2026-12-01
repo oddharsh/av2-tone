@@ -8,7 +8,7 @@ checked.
 ```bash
 rust/ci.sh                    # fmt, cargo test, clippy -D warnings
 rust/oracle/build.sh          # pristine AVM, decoder only, plus av2oracle, av2trace and av2xform
-bun rust/corpus.ts            # 57 stills into rust/build/corpus (needs encoder/build.sh --tuned)
+bun rust/corpus.ts            # 59 stills into rust/build/corpus (needs encoder/build.sh --tuned)
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --headers rust/build/corpus
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --entropy 300
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --trace --coverage rust/build/corpus
@@ -83,12 +83,23 @@ intra DIP. Speed 6 writes none of these.
   smooth modes, Paeth, and every directional angle: the edge filters, the
   4-tap interpolation luma uses and the 2-tap chroma uses, wide angles, IBP's
   second prediction, and the multiple-reference-line builder with its
-  two-line average. Not yet: chroma from luma (CFL, its derived-alpha form
-  and MHCCP) and intra block copy with morph, which the decoder reports as
-  unbuilt and leaves untouched.
+  two-line average.
+- **Chroma from luma:** the chroma block's DC prediction plus alpha times
+  its co-located luma's difference from the neighbouring luma's average.
+  The luma is downsampled by whichever of AVM's three filters the sequence
+  names, and padded past the frame's edge. Alpha is signalled, or derived
+  from up to 8 neighbouring luma and chroma pairs through AVM's
+  table-driven divider. MHCCP, the third form, fits a 3-tap filter (a luma
+  sample, its square and a constant) to a window of neighbours by
+  Gaussian elimination in AVM's 16-bit fixed point, and every product that
+  can overflow 32 bits wraps as AVM's does. One edge detail cost a run:
+  the neighbour clamps compare against the frame buffer's width rounded up
+  to a multiple of 8, not the frame's.
+- Not yet: intra block copy and its morph rescaling, which the decoder
+  reports as unbuilt and leaves untouched.
 
-The pixels don't match yet: chroma from luma, intra block copy and the loop
-filters come next.
+The pixels don't match yet: intra block copy and the loop filters come
+next.
 
 ## How it's checked
 
@@ -149,9 +160,9 @@ size) and its samples have to be AVM's; then the hook writes AVM's samples
 over it, so every prediction is checked against exactly the neighbours AVM
 used, and a mistake can't spill into the blocks after it. A predictor
 av2-tone hasn't built is counted and replaced by AVM's samples instead of
-failing the run. On all 57 stills, every one of the 79,671 steps lands in
-AVM's order, and the 30,830 intra predictions av2-tone builds match. Planted
-defects:
+failing the run. On all 59 stills, every one of the 82,845 steps lands in
+AVM's order, and all 36,166 intra predictions match, chroma from luma
+included. Planted defects (measured on the corpus's first 57 stills):
 
 | defect | predictions that fail |
 |---|---|
@@ -170,11 +181,30 @@ defects:
 Paeth's tie-break never decides a sample in the corpus (no tie between
 distinct left and top values ever comes up), so it's ported but unverified.
 
+For chroma from luma:
+
+| defect | predictions that fail |
+|---|---|
+| signalled alpha's U and V signs swapped | 2,416 |
+| MHCCP without its regularization | 1,230 |
+| MHCCP's products in plain 32-bit (no pre-shift) | 1,286 |
+| MHCCP's direction ignored | 697 |
+| derived alpha sampling from the first neighbour, not the middle | 413 |
+| neighbour clamps at the frame's width, not the buffer's | 190 |
+| the wrong one of the three luma downsampling filters | 7 to 225, by file and filter |
+
+Two paths no corpus block reaches, so they're ported but unverified: the
+luma average's every-other-sample rule for sides over 32, and MHCCP's
+reference offsets at a 4:2:0 superblock's top. A third looks like a path
+and isn't: the chroma window's padding row is never read by the fit.
+
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,
 and with both. Four full frames add 2x2 tiles at 64, 128 and 256px
 superblocks. Three crops add 64px superblocks (alone and tiled) and
 `reduced-tx-part-set`. Two more switch trellis quantization off, which drops
 TCQ from the sequence header: for a still, AVM forces TCQ on whenever the
-sequence allows it, and parity hiding only runs without it. A rerun of
+sequence allows it, and parity hiding only runs without it. The last two
+force chroma from luma's luma downsampling filter to 0 and 1: AVM's
+adaptive choice picks 2 for every other 4:2:0 still here. A rerun of
 `corpus.ts` reproduces every file byte for byte.
