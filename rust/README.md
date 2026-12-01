@@ -8,7 +8,7 @@ checked.
 ```bash
 rust/ci.sh                    # fmt, cargo test, clippy -D warnings
 rust/oracle/build.sh          # pristine AVM, decoder only, plus av2oracle, av2trace and av2xform
-bun rust/corpus.ts            # 59 stills into rust/build/corpus (needs encoder/build.sh --tuned)
+bun rust/corpus.ts            # 66 stills into rust/build/corpus (needs encoder/build.sh --tuned)
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- rust/build/corpus
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --headers rust/build/corpus
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --entropy 300
@@ -144,7 +144,7 @@ intra DIP. Speed 6 writes none of these.
   frame's top and bottom. The tables come from AVM through `gen/defs.ts`.
 
 With that, av2-tone decodes the whole still: `decode_obus` returns the
-frame after every filter, cut to its conformance window, and on all 59
+frame after every filter, cut to its conformance window, and on all 66
 corpus stills every output sample equals AVM's.
 
 ## How it's checked
@@ -153,7 +153,7 @@ corpus stills every output sample equals AVM's.
 AVM's public thread-worker hook, so AVM needs no patch, and reads the parsed
 headers, tile buffers and starting `FRAME_CONTEXT` out of AVM's own structs.
 It also writes the planes as raw 16-bit samples. `av2-check` diffs all of it
-and prints the first pixel difference as (plane, x, y): on all 59 stills
+and prints the first pixel difference as (plane, x, y): on all 66 stills
 there is none. `--headers` lets pixel differences through; every other check
 still fails the run.
 
@@ -208,8 +208,8 @@ size) and its samples have to be AVM's; then the hook writes AVM's samples
 over it, so every prediction is checked against exactly the neighbours AVM
 used, and a mistake can't spill into the blocks after it. A predictor
 av2-tone hasn't built is counted and replaced by AVM's samples instead of
-failing the run. On all 59 stills, every one of the 82,845 steps lands in
-AVM's order, and all 36,166 intra predictions match, chroma from luma
+failing the run. On all 66 stills, every one of the 104,335 steps lands in
+AVM's order, and all 45,651 intra predictions match, chroma from luma
 included. Planted defects (measured on the corpus's first 57 stills):
 
 | defect | predictions that fail |
@@ -241,12 +241,14 @@ For chroma from luma:
 | neighbour clamps at the frame's width, not the buffer's | 190 |
 | the wrong one of the three luma downsampling filters | 7 to 225, by file and filter |
 
-Two paths no corpus block reaches, so they're ported but unverified: the
-luma average's every-other-sample rule for sides over 32, and MHCCP's
-reference offsets at a 4:2:0 superblock's top. A third looks like a path
-and isn't: the chroma window's padding row is never read by the fit.
+One path no corpus block reaches, so it's ported but unverified: the
+luma average's every-other-sample rule for sides over 32. MHCCP's
+reference offsets at a 4:2:0 superblock's top were in the same place until
+`full-8b420-shipped-qp40` joined the corpus (see below). A third looks
+like a path and isn't: the chroma window's padding row is never read by
+the fit.
 
-For intra block copy (on all 59), a wrong vector usually points off the
+For intra block copy (on the first 59), a wrong vector usually points off the
 decoded area and stops the decode, which counts as caught:
 
 | defect | what fails |
@@ -267,13 +269,14 @@ whole), the 16-comparison budget for duplicates, and morph's padding and
 its right-edge clamp, both only at the frame's edge.
 
 `--intra --no-feed` leaves AVM's samples out entirely: av2-tone
-reconstructs the frame from its own, and on all 59 stills every one of the
-82,845 steps still matches. That's the whole frame before the loop filters,
+reconstructs the frame from its own, and on all 66 stills every one of the
+104,335 steps still matches. That's the whole frame before the loop filters,
 bit for bit.
 
 `av2xform` also wraps `av2_loop_filter_frame` and dumps every plane after
-it, so `--intra` holds the deblocked frame to AVM's too: all 108 deblocked
-planes (3 on each of the 36 stills that deblock) match, fed or not.
+it, so `--intra` holds the deblocked frame to AVM's too: all 118 deblocked
+planes (on the 40 stills that deblock, the monochrome still's one plane
+among them) match, fed or not.
 Planted defects: no shorter filter at superblock rows fails 70 planes, no
 delta-q offsets 63, always the widest filter 68, no shorter chroma filter
 at tile columns 2, and ignoring the dual tree's chroma records stops 21
@@ -282,8 +285,8 @@ but unverified: the skip rule (it matters only inside a skipped block over
 64 samples), the length clip at the frame's edge, and averaging two sides'
 thresholds (every edge here has the same quantizer on both).
 
-It wraps `av2_cdef_frame` the same way: all 153 planes after CDEF (3 on
-each of the 51 stills that run it) match, fed or not. Planted defects:
+It wraps `av2_cdef_frame` the same way: all 172 planes after CDEF (on
+the 58 stills that run it) match, fed or not. Planted defects:
 
 | defect | planes that differ |
 |---|---|
@@ -302,10 +305,10 @@ each of the 51 stills that run it) match, fed or not. Planted defects:
 Unreached, so unverified: leaving skipped 8x8s out, and the strength
 index of -1 that comes with it (a single-picture stream fixes
 CDEF-on-skip at adaptive, and AVM's encoder always sets it); the
-variance cap; secondary strength 3 (it means 4); and the 4:2:2 and 4:4:0
-direction maps (the corpus has neither format).
+variance cap; secondary strength 3 (it means 4); and the 4:4:0 direction
+map (no encoder here writes 4:4:0). The 4:2:2 map is verified now (below).
 
-And `ccso_frame`: all 87 planes after CCSO (3 on each of the 29 stills
+And `ccso_frame`: all 99 planes after CCSO (3 on each of the 33 stills
 that run it) match, fed or not. Planted defects:
 
 | defect | planes that differ |
@@ -321,14 +324,13 @@ that run it) match, fed or not. Planted defects:
 | support 3's two neighbours swapped | 4 |
 | chroma reading luma at its own position, not scaled | 2 |
 
-Unverified: the unit lookup for subsampled chroma (indexing it as luma
-changes no plane, because every 4:2:0 still here reads the same flag
-either way), filter support 5 (no still signals it), and the clamp to
-the bit depth (no offset pushes a sample past either end).
+Unverified: the clamp to the bit depth (no offset pushes a sample past
+either end). The unit lookup for subsampled chroma and filter support 5
+were unverified on the first 59 and are verified now (below).
 
-And `gdf_filter_frame`: all 129 planes after GDF (3 on each of the 43
+And `gdf_filter_frame`: all 142 planes after GDF (on the 48
 stills that run it, though GDF writes only luma) match, fed or not, and so
-does every output sample of all 59 stills. Planted defects, with the
+does every output sample of all 66 stills. Planted defects, with the
 planes `--intra --no-feed` fails and the stills whose pixels no longer
 match:
 
@@ -348,9 +350,9 @@ match:
 | a tile row's first stripe reading saved lines, not across the edge | 3 | 3 |
 | no reuse of the last block row's flags | decode error | 3 |
 
-Unverified: the QP buckets' boundaries (moving every cutoff by one changes
-nothing, because no still's base qindex sits on one), and 12-bit input,
-which GDF shifts down to 10 bits (the corpus is 8 and 10 bits).
+Unverified: 12-bit input, which GDF shifts down to 10 bits, and the QP
+buckets' boundary at qindex 172 (195 and 220 at 10 bits). The one at 147
+is verified now (below).
 
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,
@@ -360,5 +362,49 @@ superblocks. Three crops add 64px superblocks (alone and tiled) and
 TCQ from the sequence header: for a still, AVM forces TCQ on whenever the
 sequence allows it, and parity hiding only runs without it. The last two
 force chroma from luma's luma downsampling filter to 0 and 1: AVM's
-adaptive choice picks 2 for every other 4:2:0 still here. A rerun of
-`corpus.ts` reproduces every file byte for byte.
+adaptive choice picks 2 for every other 4:2:0 still here. Seven more
+each reach a path the others leave unchecked: 4:2:2 at 10 bits plain and
+8 bits shipped, monochrome, qp 0 at 10 bits, qp 147 at 8 bits (qindex 147,
+one of GDF's bucket boundaries), and two full 8-bit 4:2:0 frames at the
+shipped config, qp 40 and 180. A rerun of `corpus.ts` reproduces every
+file byte for byte. The planted-defect counts above were measured on the
+first 59; the paths those seven verify are listed below.
+
+**What the seven verify.** Each row is a path no earlier still decided,
+the defect planted in it, and what `--intra --no-feed` then fails on the
+66:
+
+| path | defect | fails |
+|---|---|---|
+| MHCCP's luma offsets at a 4:2:0 superblock's top | offsets dropped | 36 steps, `full-8b420-shipped-qp40` |
+| CDEF's 4:2:2 direction map | no conversion | 10 planes, both 4:2:2 stills |
+| CCSO's unit lookup for subsampled chroma | indexed as luma | 2 planes, `full-8b420-shipped-qp180` |
+| CCSO's filter support 5 | its two neighbours swapped | 1 plane, `crop-10b444-base-qp0` |
+| GDF's QP bucket boundary at qindex 147 | the cutoff moved by one | 1 plane, `crop-8b420-base-qp147` |
+
+They came out of 46 candidate stills (4:2:2, monochrome, AQ modes, qp 0
+to 180 and the two GDF boundaries, a 300x220 crop, full frames at each
+config) run against a planted defect for every path still unverified.
+The seven are one still per path hit, a second 4:2:2 still (8 bits at the
+shipped config, beside 10 bits plain), and monochrome, which reaches none
+of those paths but is a format the corpus never held.
+
+**What stays unverified, and why.** Each of these defects fails nothing
+on the 66 or on the 39 candidates left out:
+
+- Out of this encoder's reach. 12-bit: AVM 1.0.0's encoder refuses it
+  ("12-bit is not supported in AV2 encoder"). 4:4:0: avifenc can't write
+  it. Deblocking's threshold averaging needs different quantizers on an
+  edge's two sides, and a still here never has them: its segments carry
+  only QM levels, AQ modes write no segmentation on a still, and delta q
+  is refused. CDEF's skipped 8x8s and strength index -1: a single-picture
+  stream fixes CDEF-on-skip at adaptive, and the encoder always turns it on.
+- Encoder or content choices no still made: the inverse transform's two
+  clamps, Paeth's tie-break, chroma from luma's luma average over 32, the
+  intra block copy candidate clamp, precision rounding and duplicate
+  budget, morph's padding and right-edge clamp, deblocking's skip rule and
+  frame-edge length clip, CDEF's variance cap and secondary strength 3,
+  CCSO's clamp to the bit depth, and GDF's bucket boundary at 172. Some
+  may need content the fixture frame doesn't have (full-range edges, ties
+  between distinct neighbours); qp 0, 20, 40, 105, 147, 172 and 180 across
+  the configs tried didn't reach them.
