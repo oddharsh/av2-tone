@@ -54,6 +54,8 @@ pub(crate) struct FrameParse<'h, 'k> {
     /// xd->lossless, per segment.
     pub(crate) lossless: [bool; MAX_SEGMENTS],
     pub(crate) has_lossless_segment: bool,
+    /// cm->gdf_info.gdf_block_flags, as read_gdf leaves them (0 unread).
+    pub(crate) gdf_flags: Vec<bool>,
     /// xd->cdef_transmitted.
     pub(crate) cdef_transmitted: [bool; 16],
     pub(crate) tile: TileRect,
@@ -150,6 +152,7 @@ impl<'h, 'k> FrameParse<'h, 'k> {
             grid,
             seg_map: vec![0; f.mi_rows * f.mi_cols],
             has_lossless_segment: lossless.iter().any(|&l| l),
+            gdf_flags: vec![false; h.frame.gdf.block_num as usize],
             lossless,
             cdef_transmitted: [false; 16],
             tile: TileRect::default(),
@@ -624,11 +627,16 @@ pub(crate) fn parse_tiles<'k>(
     }
     // The loop filters, in AVM's order.
     fp.deblock()?;
-    // CCSO reads the luma as deblocking left it.
-    let ccso_luma = fp.ccso_source()?;
+    // CCSO, and GDF at its stripe edges, read the luma as deblocking left it.
+    let deblocked = if fp.ccso_on() || fp.gdf_on() { Some(fp.frame.plane(0)?.clone()) } else { None };
     fp.cdef()?;
-    if let Some(luma) = ccso_luma {
-        fp.ccso(&luma)?;
+    if let Some(luma) = deblocked.as_ref() {
+        if fp.ccso_on() {
+            fp.ccso(luma)?;
+        }
+        if fp.gdf_on() {
+            fp.gdf(luma)?;
+        }
     }
     Ok((fp.blocks, fp.frame))
 }

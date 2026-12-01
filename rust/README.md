@@ -9,6 +9,7 @@ checked.
 rust/ci.sh                    # fmt, cargo test, clippy -D warnings
 rust/oracle/build.sh          # pristine AVM, decoder only, plus av2oracle, av2trace and av2xform
 bun rust/corpus.ts            # 59 stills into rust/build/corpus (needs encoder/build.sh --tuned)
+cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- rust/build/corpus
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --headers rust/build/corpus
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --entropy 300
 cargo run --release --manifest-path rust/Cargo.toml -p av2-check -- --trace --coverage rust/build/corpus
@@ -132,8 +133,19 @@ intra DIP. Speed 6 writes none of these.
   AVM's padded luma copy repeats the edge samples, which clamping the
   position matches, since no tap reaches past the padding.
 
-With that, the frame is reconstructed, deblocked, CDEF-filtered and
-offset by CCSO. The pixels don't match yet: GDF comes next.
+- **GDF** (`gdf.rs`), on luma: each 2x2 cell's four Laplacian sums and
+  class over the 4x4 window around it; each sample's 22 features (18
+  pairs of opposite neighbours' differences, each clipped by a per-class
+  alpha, and the cell's Laplacians); three weighted sums of them, quantized
+  to 16 levels each, that index a table of int8 errors; and that error,
+  scaled, added to the luma. It runs in loop restoration's stripes (64 rows,
+  offset 8 up) and past a stripe's edges reads the lines AVM saves for
+  them: deblocked rows inside the frame, the stripe's own outer row at the
+  frame's top and bottom. The tables come from AVM through `gen/defs.ts`.
+
+With that, av2-tone decodes the whole still: `decode_obus` returns the
+frame after every filter, cut to its conformance window, and on all 59
+corpus stills every output sample equals AVM's.
 
 ## How it's checked
 
@@ -141,8 +153,8 @@ offset by CCSO. The pixels don't match yet: GDF comes next.
 AVM's public thread-worker hook, so AVM needs no patch, and reads the parsed
 headers, tile buffers and starting `FRAME_CONTEXT` out of AVM's own structs.
 It also writes the planes as raw 16-bit samples. `av2-check` diffs all of it
-and prints the first pixel difference as (plane, x, y). `--headers` lets pixel
-differences through while reconstruction is being built; every other check
+and prints the first pixel difference as (plane, x, y): on all 59 stills
+there is none. `--headers` lets pixel differences through; every other check
 still fails the run.
 
 **`av2trace`** is the same pristine source built with `CONFIG_ACCOUNTING`, a
@@ -151,7 +163,9 @@ mode, cost in 1/65536 bits and block. `av2-check --trace` names the first
 symbol where the two parses part ways by the AVM function and line that read
 it, and `--coverage` lists every read site the corpus reached. Four stills keep
 `av2trace --digest`'s symbol count and hash in `av2-tone/tests/fixtures`, so
-`cargo test` checks the whole parse without AVM installed.
+`cargo test` checks the whole parse without AVM installed. They keep
+`av2oracle`'s whole output too, its hash of the planes included, so
+`cargo test` also checks every output sample.
 
 **`av2-check --entropy`** has AVM's own encoder (`entenc.c`) write random
 streams over every alphabet size from 2 to 16, with adaptation on and off. The
@@ -311,6 +325,32 @@ Unverified: the unit lookup for subsampled chroma (indexing it as luma
 changes no plane, because every 4:2:0 still here reads the same flag
 either way), filter support 5 (no still signals it), and the clamp to
 the bit depth (no offset pushes a sample past either end).
+
+And `gdf_filter_frame`: all 129 planes after GDF (3 on each of the 43
+stills that run it, though GDF writes only luma) match, fed or not, and so
+does every output sample of all 59 stills. Planted defects, with the
+planes `--intra --no-feed` fails and the stills whose pixels no longer
+match:
+
+| defect | planes | stills |
+|---|---|---|
+| every block filtered, its flag ignored | 43 | 43 |
+| the backward neighbour of each pair left out | 43 | 43 |
+| the bias left out | 43 | 43 |
+| the Laplacian window not offset up and left by 1 | 43 | 43 |
+| the stripes not offset 8 rows up | 42 | 42 |
+| the two lines below a stripe in the wrong order | 42 | 42 |
+| the guided row, not deblocked lines, above every stripe | 41 | 41 |
+| the six rows above taking the lines in the wrong order | 40 | 40 |
+| the error's rounding offset dropped | 31 | 31 |
+| a tie between the vertical and horizontal sums going to vertical | 19 | 13 |
+| the Laplacian features without the 8-bit shift | 16 | 16 |
+| a tile row's first stripe reading saved lines, not across the edge | 3 | 3 |
+| no reuse of the last block row's flags | decode error | 3 |
+
+Unverified: the QP buckets' boundaries (moving every cutoff by one changes
+nothing, because no still's base qindex sits on one), and 12-bit input,
+which GDF shifts down to 10 bits (the corpus is 8 and 10 bits).
 
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,

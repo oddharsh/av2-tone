@@ -104,11 +104,9 @@ impl Filter<'_> {
 }
 
 impl FrameParse<'_, '_> {
-    /// Whether ccso_frame runs: the deblocked luma it reads, if so.
-    pub(crate) fn ccso_source(&self) -> Result<Option<Plane>> {
-        let used =
-            self.h.seq.enable_ccso && !self.h.frame.coded_lossless && self.h.frame.ccso.planes.iter().any(|p| p.enable);
-        Ok(if used { Some(self.frame.plane(0)?.clone()) } else { None })
+    /// Whether ccso_frame runs.
+    pub(crate) fn ccso_on(&self) -> bool {
+        self.h.seq.enable_ccso && !self.h.frame.coded_lossless && self.h.frame.ccso.planes.iter().any(|p| p.enable)
     }
 
     /// ccso_frame, single-threaded, reading `luma` (the frame after

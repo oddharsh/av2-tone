@@ -16,7 +16,8 @@
 //! receives, block for block) and the inverse transforms ([`itx::residual`]).
 //! It also reconstructs as it parses ([`recon::reconstruct`]): every intra
 //! predictor, chroma from luma and intra block copy included, then the
-//! deblocking filter, CDEF and CCSO. GDF comes next.
+//! deblocking filter, CDEF, CCSO and GDF. [`decode_obus`] returns the
+//! result, cut to its conformance window.
 
 #![forbid(unsafe_code)]
 
@@ -39,6 +40,7 @@ pub mod dump;
 pub mod entropy;
 pub mod error;
 pub mod frame;
+mod gdf;
 mod intra;
 pub mod itx;
 mod mvref;
@@ -66,17 +68,25 @@ impl Headers {
     /// The decoded picture's size after the conformance window, as AVM crops
     /// it on output (av2_iface_common.h).
     pub fn output_size(&self) -> (u32, u32) {
+        let (_, _, w, h) = self.output_window();
+        (w, h)
+    }
+
+    /// The conformance window in luma samples: left, top, width, height.
+    pub fn output_window(&self) -> (u32, u32, u32, u32) {
         let s = &self.seq;
         let f = &self.frame;
         if !s.conf_win_enabled {
-            return (f.width, f.height);
+            return (0, 0, f.width, f.height);
         }
         let scale = |off: u32, size: u32, max: u32| (u64::from(off) * u64::from(size) / u64::from(max)) as u32;
         let left = scale(s.conf_win_left, f.width, s.max_frame_width);
         let right = scale(s.conf_win_right, f.width, s.max_frame_width);
         let top = scale(s.conf_win_top, f.height, s.max_frame_height);
         let bottom = scale(s.conf_win_bottom, f.height, s.max_frame_height);
-        (f.width.saturating_sub(left).saturating_sub(right), f.height.saturating_sub(top).saturating_sub(bottom))
+        let (w, h) =
+            (f.width.saturating_sub(left).saturating_sub(right), f.height.saturating_sub(top).saturating_sub(bottom));
+        (left, top, w, h)
     }
 }
 
@@ -146,17 +156,12 @@ impl Picture {
     }
 }
 
-/// Decodes an OBU stream to a picture.
-///
-/// Reconstruction isn't built yet: the headers and every tile's symbols are
-/// parsed and checked, and every sample comes back as mid-grey,
-/// 1 << (bit_depth - 1), the value AVM fills a plane with before anything is
-/// decoded into it. The oracle harness reports where that first differs from
-/// AVM.
+/// Decodes an OBU stream to a picture: the key frame reconstructed, run
+/// through every loop filter, and cut to its conformance window.
 pub fn decode_obus(stream: &[u8]) -> Result<(Headers, Picture)> {
     let (headers, group) = parse_obus(stream)?;
-    parse::parse_tiles(&headers, group.data, None, None)?;
-    let (width, height) = headers.output_size();
+    let (_, frame) = parse::parse_tiles(&headers, group.data, None, None)?;
+    let (left, top, width, height) = headers.output_window();
     let s = &headers.seq;
     let mut pic = Picture {
         width,
@@ -168,7 +173,9 @@ pub fn decode_obus(stream: &[u8]) -> Result<(Headers, Picture)> {
     };
     for p in 0..s.num_planes() {
         let (w, h) = pic.plane_size(p);
-        pic.planes.push(vec![1u16 << (s.bit_depth - 1); w as usize * h as usize]);
+        let (sx, sy) = if p == 0 { (0, 0) } else { (s.subsampling_x, s.subsampling_y) };
+        let plane = frame.plane(p)?;
+        pic.planes.push(plane.block((left >> sx) as usize, (top >> sy) as usize, w as usize, h as usize)?);
     }
     Ok((headers, pic))
 }

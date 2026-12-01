@@ -40,6 +40,8 @@
 //         then the w*h samples
 //   ccso <plane> 0 0 <w> <h>            ccso_frame: the same, after CCSO
 //         then the w*h samples
+//   gdf <plane> 0 0 <w> <h>             gdf_filter_frame: the same, after GDF
+//         then the w*h samples
 //   morph 0 <x> <y> <w> <h>             av2_build_morph_pred, which rescales
 //         then the w*h samples          an intra-block-copy block's luma
 //                                       after it is copied
@@ -60,6 +62,7 @@
 #include "av2/common/av2_loopfilter.h"
 #include "av2/common/cdef.h"
 #include "av2/common/ccso.h"
+#include "av2/common/gdf.h"
 #include "av2/common/idct.h"
 #include "av2/common/reconinter.h"
 #include "av2/common/mvref_common.h"
@@ -184,6 +187,13 @@ void __real_ccso_frame(YV12_BUFFER_CONFIG *frame, AV2_COMMON *cm, MACROBLOCKD *x
 void __wrap_ccso_frame(YV12_BUFFER_CONFIG *frame, AV2_COMMON *cm, MACROBLOCKD *xd, uint16_t *ext_rec_y) {
   __real_ccso_frame(frame, cm, xd, ext_rec_y);
   frame_planes("ccso", frame, av2_num_planes(cm));
+}
+
+void __real_gdf_filter_frame(AV2_COMMON *cm);
+
+void __wrap_gdf_filter_frame(AV2_COMMON *cm) {
+  __real_gdf_filter_frame(cm);
+  frame_planes("gdf", &cm->cur_frame->buf, av2_num_planes(cm));
 }
 
 bool __real_av2_build_morph_pred(const AV2_COMMON *const cm, MACROBLOCKD *const xd, const BLOCK_SIZE bsize,

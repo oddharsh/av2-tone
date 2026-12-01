@@ -595,7 +595,8 @@ impl FrameParse<'_, '_> {
                 if y % bs == 0 && x % bs == 0 {
                     let idx = (y / bs) * g.block_num_w as usize + x / bs;
                     if idx < g.block_num as usize {
-                        t.fc.read(&mut t.r, &GDF_CDF, [])?;
+                        let on = t.fc.read(&mut t.r, &GDF_CDF, [])? != 0;
+                        *self.gdf_flags.at_mut(idx)? = on;
                     }
                 }
             }
