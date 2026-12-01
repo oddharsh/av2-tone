@@ -124,8 +124,16 @@ intra DIP. Speed 6 writes none of these.
   ever hand it unfiltered samples, with a sentinel outside the frame, so
   the port filters from a copy of the deblocked frame with that border.
 
-With that, the frame is reconstructed, deblocked and CDEF-filtered. The
-pixels don't match yet: CCSO and GDF come next.
+- **CCSO** (`ccso.rs`): each sample's offset, looked up from the deblocked
+  luma under it (before CDEF): the luma's band, and for each of two
+  neighbours along the signaled direction whether it sits above, near or
+  below by more than the quantizer step. The offset lands on the CDEF
+  output wherever the CCSO unit's flag is on, clamped to the bit depth.
+  AVM's padded luma copy repeats the edge samples, which clamping the
+  position matches, since no tap reaches past the padding.
+
+With that, the frame is reconstructed, deblocked, CDEF-filtered and
+offset by CCSO. The pixels don't match yet: GDF comes next.
 
 ## How it's checked
 
@@ -282,6 +290,27 @@ index of -1 that comes with it (a single-picture stream fixes
 CDEF-on-skip at adaptive, and AVM's encoder always sets it); the
 variance cap; secondary strength 3 (it means 4); and the 4:2:2 and 4:4:0
 direction maps (the corpus has neither format).
+
+And `ccso_frame`: all 87 planes after CCSO (3 on each of the 29 stills
+that run it) match, fed or not. Planted defects:
+
+| defect | planes that differ |
+|---|---|
+| 0, not the repeated edge sample, past the frame | 31 |
+| the two neighbours' classes swapped in the lookup | 30 |
+| CCSO reading the luma after CDEF, not before | 27 |
+| the bands one bit coarser | 20 |
+| the table read band-outermost | 17 |
+| "above" taken at the step, not past it | 16 |
+| "not below" missing the step itself | 10 |
+| every unit filtered, its flag ignored | 8 |
+| support 3's two neighbours swapped | 4 |
+| chroma reading luma at its own position, not scaled | 2 |
+
+Unverified: the unit lookup for subsampled chroma (indexing it as luma
+changes no plane, because every 4:2:0 still here reads the same flag
+either way), filter support 5 (no still signals it), and the clamp to
+the bit depth (no offset pushes a sample past either end).
 
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,

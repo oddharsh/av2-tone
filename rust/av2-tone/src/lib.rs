@@ -16,7 +16,7 @@
 //! receives, block for block) and the inverse transforms ([`itx::residual`]).
 //! It also reconstructs as it parses ([`recon::reconstruct`]): every intra
 //! predictor, chroma from luma and intra block copy included, then the
-//! deblocking filter and CDEF. CCSO and GDF come next.
+//! deblocking filter, CDEF and CCSO. GDF comes next.
 
 #![forbid(unsafe_code)]
 
@@ -31,6 +31,7 @@ pub mod cdf;
 mod cfl;
 #[rustfmt::skip]
 pub mod cdf_tables;
+mod ccso;
 mod cdef;
 mod deblock;
 mod dequant;
