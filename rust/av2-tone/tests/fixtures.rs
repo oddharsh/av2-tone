@@ -1,9 +1,10 @@
 //! Four stills from rust/corpus.ts, frozen with what AVM made of them
-//! (av2oracle's seq.*, frame.*, tile and frame_context lines, and
-//! av2trace --digest's count and hash of every symbol AVM read), so `cargo
-//! test` checks the header parser, the tile split, the starting CDFs and the
-//! whole tile parse against AVM without AVM installed. The full corpus runs
-//! through av2-check.
+//! (av2oracle's whole output: its picture and hash lines, the seq.*,
+//! frame.*, tile and frame_context lines, and av2trace --digest's count and
+//! hash of every symbol AVM read), so `cargo test` checks the header parser,
+//! the tile split, the starting CDFs, the whole tile parse and every output
+//! sample against AVM without AVM installed. The full corpus runs through
+//! av2-check.
 //!
 //!   crop-10b444-shipped-qp180           aadhar.sh's flags: qmseg, TCQ, IST, CCTX, intra block copy
 //!   crop-8b420-base-qp105-sb64          64px superblocks, 8-bit 4:2:0
@@ -67,6 +68,26 @@ fn headers_match_avm() {
         }
         assert_eq!(ours.lines().count(), theirs.len(), "{name}: field count");
         assert_eq!((pic.width, pic.height), (250, 186), "{name}");
+    }
+}
+
+/// Every output sample against AVM's: av2oracle's FNV-1a over the planes'
+/// little-endian bytes, with the offset basis fast-decode/av2bench.c uses.
+#[test]
+fn pixels_match_avm() {
+    for (name, file, avm) in FIXTURES {
+        let (_, pic) = av2_tone::decode_avif(file).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mono = u32::from(pic.planes.len() == 1);
+        let picture = format!(
+            "picture {} {} {} {} {} {mono}",
+            pic.width, pic.height, pic.bit_depth, pic.subsampling_x, pic.subsampling_y
+        );
+        assert_eq!(avm_lines(avm, "picture ").next(), Some(picture.as_str()), "{name}: geometry");
+        let mut h: u64 = 1469598103934665603;
+        for b in pic.planes.iter().flatten().flat_map(|v| v.to_le_bytes()) {
+            h = (h ^ u64::from(b)).wrapping_mul(1099511628211);
+        }
+        assert_eq!(avm_lines(avm, "hash ").next(), Some(format!("hash {h:016x}").as_str()), "{name}: pixels");
     }
 }
 

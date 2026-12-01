@@ -43,6 +43,8 @@ const INCLUDES = [
   "av2/common/cdef.h",
   "av2/common/ccso.h",
   "av2/common/gdf.h",
+  "av2/common/gdf_block.h",
+  "av2/common/restoration.h",
   "av2/common/secondary_tx.h",
   "av2/common/av2_txfm.h",
   "av2/common/warped_motion.h",
@@ -89,6 +91,11 @@ const DEFINES = [
   "REF_MV_BANK_LIST_NUM", "REF_MV_BANK_SIZE", "MAX_PR_NUM", "MAX_REF_MV_STACK_SIZE", "REF_CAT_LEVEL", "MVREF_COLS",
   "MV_BORDER", "INTRABC_DELAY_PIXELS", "MAX_RMB_SB_HITS", "DF_8_THRESH", "DF_6_THRESH", "FILT_8_THRESH_SHIFT",
   "MAX_DBL_FLT_LEN", "DF_SHIFT", "DF_Q_THRESH_SHIFT", "DF_DELTA_SCALE", "SUB_PU_THR_SHIFT",
+  "GDF_TEST_INP_PREC", "GDF_TEST_FRAME_BOUNDARY_SIZE", "GDF_TEST_EXTRA_HOR_BORDER", "GDF_TEST_EXTRA_VER_BORDER",
+  "GDF_TEST_BLK_SIZE", "GDF_TEST_STRIPE_OFF", "GDF_TEST_STRIPE_SIZE", "GDF_TRAIN_GRD_SHIFT", "GDF_TRAIN_INP_PREC",
+  "GDF_TRAIN_QP_NUM", "GDF_TRAIN_CLS_NUM", "GDF_TRAIN_PAR_SCALE_LOG2", "GDF_NET_INP_REC_NUM", "GDF_NET_INP_GRD_NUM",
+  "GDF_NET_LUT_IDX_NUM", "GDF_NET_LUT_IDX_INTRA_MAX", "GDF_OPTS_INP_TOT", "GDF_RDO_QP_NUM", "GDF_RDO_SCALE_NUM_LOG2",
+  "RESTORATION_PROC_UNIT_SIZE", "RESTORATION_UNIT_OFFSET", "RESTORATION_CTX_VERT",
   "MI_SIZE_64X64", "CDEF_VBORDER", "CDEF_HBORDER", "CDEF_BSTRIDE", "CDEF_VERY_LARGE", "CDEF_SEC_STRENGTHS",
 ];
 
@@ -186,6 +193,12 @@ const TABLES: [string, string][] = [
   ["CDEF_DIRECTIONS_PADDED", "av2_cdef_directions_padded"],
   ["CDEF_PRI_TAPS", "av2_cdef_pri_taps"],
   ["CDEF_SEC_TAPS", "av2_cdef_sec_taps"],
+  ["GDF_COORDS_FWD", "gdf_guided_sample_coordinates_fwd"],
+  ["GDF_COORDS_BWD", "gdf_guided_sample_coordinates_bwd"],
+  ["GDF_INTRA_ALPHA", "gdf_intra_alpha_table"],
+  ["GDF_INTRA_WEIGHT", "gdf_intra_weight_table"],
+  ["GDF_INTRA_BIAS", "gdf_intra_bias_table"],
+  ["GDF_INTRA_ERROR", "gdf_intra_error_table"],
 ];
 
 function sh(cmd: string[], cwd?: string): string {

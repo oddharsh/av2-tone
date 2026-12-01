@@ -44,7 +44,7 @@ clang -O2 -g -Wall -Wextra -Wno-unused-parameter "$HERE/av2oracle.c" "$AVM_SRC/a
 if echo 'int f(void); int __real_f(void); int __wrap_f(void) { return __real_f(); } int f(void) { return 0; }
           int main(void) { return f(); }' | clang -x c - -Wl,--wrap=f -o "$OUT/.wrapcheck" 2>/dev/null; then
   clang -O2 -g -Wall -Wextra -Wno-unused-parameter "$HERE/av2xform.c" "$OUT/avm/libavm.a" \
-    -Wl,--wrap=av2_inverse_transform_block -Wl,--wrap=av2_predict_intra_block_facade -Wl,--wrap=av2_build_inter_predictors -Wl,--wrap=av2_build_morph_pred -Wl,--wrap=av2_find_mv_refs -Wl,--wrap=av2_loop_filter_frame -Wl,--wrap=av2_cdef_frame -Wl,--wrap=ccso_frame -I"$AVM_SRC" -I"$OUT/avm" -o "$OUT/av2xform" -lm -lpthread
+    -Wl,--wrap=av2_inverse_transform_block -Wl,--wrap=av2_predict_intra_block_facade -Wl,--wrap=av2_build_inter_predictors -Wl,--wrap=av2_build_morph_pred -Wl,--wrap=av2_find_mv_refs -Wl,--wrap=av2_loop_filter_frame -Wl,--wrap=av2_cdef_frame -Wl,--wrap=ccso_frame -Wl,--wrap=gdf_filter_frame -I"$AVM_SRC" -I"$OUT/avm" -o "$OUT/av2xform" -lm -lpthread
   rm -f "$OUT/.wrapcheck"
 else
   echo "note: this linker has no --wrap, so av2xform (the per-block reconstruction oracle) isn't built" >&2

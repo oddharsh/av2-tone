@@ -130,6 +130,8 @@ pub enum Step {
     Cdef,
     /// ccso_frame: one whole plane after CCSO (8-aligned).
     Ccso,
+    /// gdf_filter_frame: one whole plane after GDF (8-aligned).
+    Gdf,
 }
 
 /// What the decoder just wrote into the frame.
