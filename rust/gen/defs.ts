@@ -45,6 +45,7 @@ const INCLUDES = [
   "av2/common/secondary_tx.h",
   "av2/common/av2_txfm.h",
   "av2/common/warped_motion.h",
+  "av2/common/mvref_common.h",
 ];
 
 // Globals AVM defines in a .c file without declaring them in any header,
@@ -82,6 +83,8 @@ const DEFINES = [
   "REPLACE_ADST16", "POWER_DR_INTERP_FILTER", "IBP_WEIGHT_SHIFT", "IBP_WEIGHT_MAX", "IBP_WEIGHT_SIZE",
   "IBP_WEIGHT_SIZE_LOG2", "DIR_MODES_0_90", "DIV_LUT_BITS", "DIV_LUT_PREC_BITS", "DIV_LUT_NUM",
   "CFL_ADD_BITS_ALPHA", "NUM_REF_SAM_CFL", "LINE_NUM", "MHCCP_NUM_PARAMS", "MHCCP_DECIM_BITS",
+  "REF_MV_BANK_LIST_NUM", "REF_MV_BANK_SIZE", "MAX_PR_NUM", "MAX_REF_MV_STACK_SIZE", "REF_CAT_LEVEL", "MVREF_COLS",
+  "MV_BORDER", "INTRABC_DELAY_PIXELS", "MAX_RMB_SB_HITS",
 ];
 
 // static const scalars, which #ifdef can't see; printed as plain constants.

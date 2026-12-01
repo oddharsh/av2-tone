@@ -14,9 +14,9 @@
 //! parse (partitions, modes and coefficients), dequantization (what
 //! [`recon::transform_blocks`] returns is what AVM's inverse transform
 //! receives, block for block) and the inverse transforms ([`itx::residual`]).
-//! It also reconstructs as it parses ([`recon::reconstruct`]), with every
-//! intra predictor, chroma from luma included. Intra block copy comes next,
-//! then the loop filters.
+//! It also reconstructs as it parses ([`recon::reconstruct`]): every intra
+//! predictor, chroma from luma and intra block copy included, so the whole
+//! frame up to the loop filters, which come next.
 
 #![forbid(unsafe_code)]
 
@@ -38,6 +38,7 @@ pub mod error;
 pub mod frame;
 mod intra;
 pub mod itx;
+mod mvref;
 pub mod obu;
 pub mod parse;
 mod partition;

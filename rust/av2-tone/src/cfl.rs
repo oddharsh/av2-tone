@@ -49,7 +49,7 @@ fn divide(n: i32, d: i32, shift: i32) -> Result<i32> {
 }
 
 /// derive_linear_parameters_alpha.
-fn linear_alpha(sum_x: i32, sum_y: i32, sum_xx: i32, sum_xy: i32, count: i32, shift: i32) -> Result<i32> {
+pub(crate) fn linear_alpha(sum_x: i32, sum_y: i32, sum_xx: i32, sum_xy: i32, count: i32, shift: i32) -> Result<i32> {
     if count == 0 {
         return Ok(0);
     }

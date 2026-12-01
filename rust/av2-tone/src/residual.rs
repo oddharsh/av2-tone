@@ -435,8 +435,8 @@ impl FrameParse<'_, '_> {
     }
 
     /// dec_build_inter_predictor for an intra-block-copy block: each plane's
-    /// prediction, then morph's rescaling of luma. Not built yet: each step
-    /// reports itself, and the frame is left as it was.
+    /// prediction (a copy along the block vector), then morph's rescaling of
+    /// luma.
     fn predict_inter(&mut self, xd: &Xd) -> Result<()> {
         let m = self.grid.mi(xd.cur)?.clone();
         for plane in 0..self.num_planes() {
@@ -456,20 +456,35 @@ impl FrameParse<'_, '_> {
                 let b = m.sb_type[0];
                 (xd.mi_col << MI_SIZE_LOG2, xd.mi_row << MI_SIZE_LOG2, t(&BLOCK_SIZE_WIDE, b)?, t(&BLOCK_SIZE_HIGH, b)?)
             };
-            let step = crate::recon::Step::Inter;
+            // A whole-sample vector is a copy from the frame decoded so far;
+            // a fractional one (AVM's bilinear filter) isn't built yet.
+            let (dr, dc) = m.mv;
+            let unit = 8 << sx.max(sy);
+            let built = dr % unit == 0 && dc % unit == 0;
+            if built {
+                let (sx0, sy0) = (x as i64 + i64::from(dc >> (3 + sx)), y as i64 + i64::from(dr >> (3 + sy)));
+                let (sx0, sy0) = (
+                    usize::try_from(sx0).map_err(|_| Error::Invalid("intrabc vector outside the frame"))?,
+                    usize::try_from(sy0).map_err(|_| Error::Invalid("intrabc vector outside the frame"))?,
+                );
+                let p = self.frame.plane_mut(plane)?;
+                let src = p.block(sx0, sy0, w, h)?;
+                p.put_block(x, y, w, h, &src)?;
+            }
             self.emit(crate::recon::Event {
-                step,
+                step: crate::recon::Step::Inter,
                 plane: plane as u8,
                 x: x as u32,
                 y: y as u32,
                 w: w as u32,
                 h: h as u32,
                 what: "intrabc",
-                built: false,
+                built,
             })?;
         }
         if m.morph_pred {
             let b = m.sb_type[0];
+            self.morph(xd, b)?;
             self.emit(crate::recon::Event {
                 step: crate::recon::Step::Morph,
                 plane: 0,
@@ -478,7 +493,7 @@ impl FrameParse<'_, '_> {
                 w: t(&BLOCK_SIZE_WIDE, b)? as u32,
                 h: t(&BLOCK_SIZE_HIGH, b)? as u32,
                 what: "morph",
-                built: false,
+                built: true,
             })?;
         }
         Ok(())

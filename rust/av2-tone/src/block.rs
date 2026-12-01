@@ -36,8 +36,10 @@ pub(crate) struct Mi {
     pub intrabc_mode: usize,
     pub intrabc_drl_idx: usize,
     pub pb_mv_precision: usize,
-    /// The coded DV difference; the predicted DV comes with reconstruction.
+    /// The coded DV difference, and the DV itself (mbmi->mv[0]): (row,
+    /// col) in 1/8 pel.
     pub mv_diff: (i32, i32),
+    pub mv: (i32, i32),
     pub mode: usize,
     pub uv_mode: usize,
     pub angle_delta: [i32; 2],
@@ -744,14 +746,12 @@ impl FrameParse<'_, '_> {
         })
     }
 
-    /// read_intrabc_info, without the DV prediction (it only feeds
-    /// reconstruction; the parse needs the coded difference alone).
+    /// read_intrabc_info, its block vector included (mvref.rs).
     fn read_intrabc_info(&mut self, t: &mut TileState, xd: &Xd, bsize: usize) -> Result<()> {
         let tree = self.tree_type;
         if !self.mi(xd)?.is_intrabc(tree) {
             return Ok(());
         }
-        let _ = bsize;
         let force_int = self.h.frame.cur_frame_force_integer_mv;
         {
             let m = self.mi_mut(xd)?;
@@ -793,6 +793,8 @@ impl FrameParse<'_, '_> {
             m.intrabc_drl_idx = drl;
             m.mv_diff = diff;
         }
+        let mv = self.intrabc_vector(xd, bsize)?;
+        self.mi_mut(xd)?.mv = mv;
         // av2_allow_intrabc_morph_pred: enable_intra_bawp (= seq enable_bawp)
         // and screen content tools, in an intra frame.
         if self.h.seq.enable_bawp && self.h.frame.allow_screen_content_tools {

@@ -95,11 +95,20 @@ intra DIP. Speed 6 writes none of these.
   can overflow 32 bits wraps as AVM's does. One edge detail cost a run:
   the neighbour clamps compare against the frame buffer's width rounded up
   to a multiple of 8, not the frame's.
-- Not yet: intra block copy and its morph rescaling, which the decoder
-  reports as unbuilt and leaves untouched.
+- **Intra block copy:** the block vector, as AVM derives it (`mvref.rs`):
+  the candidate list `av2_find_mv_refs` builds for an intrabc block (its
+  intrabc neighbours by AVM's spatial scan, the DRL reorder, the reference
+  vector bank every block updates, a clamp, and four default vectors), the
+  chosen candidate plus the coded difference, and the bank update after
+  each block. Of AVM's list builder only that much applies to an intra
+  frame: no temporal, warp, derived or global candidates. Every vector in
+  the corpus lands on a whole sample, so the prediction is a copy. Morph
+  then rescales the luma by an alpha and beta fitted, the way block
+  adaptive weighted prediction fits them, between the block's top and left
+  neighbours and its reference's.
 
-The pixels don't match yet: intra block copy and the loop filters come
-next.
+With that, every step of the frame's reconstruction is built. The pixels
+don't match yet: the loop filters come next.
 
 ## How it's checked
 
@@ -197,6 +206,31 @@ Two paths no corpus block reaches, so they're ported but unverified: the
 luma average's every-other-sample rule for sides over 32, and MHCCP's
 reference offsets at a 4:2:0 superblock's top. A third looks like a path
 and isn't: the chroma window's padding row is never read by the fit.
+
+For intra block copy (on all 59), a wrong vector usually points off the
+decoded area and stops the decode, which counts as caught:
+
+| defect | what fails |
+|---|---|
+| no reference vector bank | 58 files stop |
+| no bank updates | 58 files stop |
+| the bank's hit budget ignored | 1,147 copies, 17 files stop |
+| no DRL reorder | 598 copies |
+| every candidate weighted as adjacent | 490 copies, 2 files stop |
+| the first two default vectors swapped | 6 files stop |
+| morph's alpha left at 1 | 1,651 morphs |
+| morph's samples taken from the first, not the middle | 669 morphs |
+| morph's beta rounded down, not toward zero | 68 morphs |
+
+Unreached, so unverified: the candidate clamp, the rounding of a
+reference vector to the block's precision (every candidate is already
+whole), the 16-comparison budget for duplicates, and morph's padding and
+its right-edge clamp, both only at the frame's edge.
+
+`--intra --no-feed` leaves AVM's samples out entirely: av2-tone
+reconstructs the frame from its own, and on all 59 stills every one of the
+82,845 steps still matches. That's the whole frame before the loop filters,
+bit for bit.
 
 **The corpus** is the fixture frame at 8 and 10 bits, 4:2:0 and 4:4:4, and qp
 40, 105 and 180. Each runs at speed 6 four ways: plain, with `tool-unlock=6`, with qmseg,
