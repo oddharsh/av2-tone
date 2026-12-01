@@ -171,7 +171,7 @@ impl FrameParse<'_, '_> {
         if plane == 0 { (0, 0) } else { (self.f.ss_x, self.f.ss_y) }
     }
 
-    fn num_planes(&self) -> usize {
+    pub(crate) fn num_planes(&self) -> usize {
         if self.f.monochrome { 1 } else { 3 }
     }
 
@@ -1109,6 +1109,8 @@ impl FrameParse<'_, '_> {
                     d.cfl_alpha_signs = src.cfl_alpha_signs;
                     d.cfl_alpha_idx = src.cfl_alpha_idx;
                     d.partition = src.partition;
+                    d.chroma_mi_row_start = src.chroma_mi_row_start;
+                    d.chroma_mi_col_start = src.chroma_mi_col_start;
                     // AVM also copies the chroma palette when
                     // av2_allow_palette(PLANE_TYPE_UV, ...), which is never.
                 }

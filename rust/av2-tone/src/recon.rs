@@ -124,6 +124,8 @@ pub enum Step {
     /// The residual added to a transform block (the destination after
     /// av2_inverse_transform_block).
     Residual,
+    /// av2_loop_filter_frame: one whole plane, deblocked (8-aligned).
+    Deblock,
 }
 
 /// What the decoder just wrote into the frame.

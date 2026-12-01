@@ -45,7 +45,8 @@ const INCLUDES = [
   "av2/common/secondary_tx.h",
   "av2/common/av2_txfm.h",
   "av2/common/warped_motion.h",
-  "av2/common/mvref_common.h",
+  "av2/common/av2_loopfilter.h",
+  "avm_dsp/loopfilter.h",
 ];
 
 // Globals AVM defines in a .c file without declaring them in any header,
@@ -84,7 +85,8 @@ const DEFINES = [
   "IBP_WEIGHT_SIZE_LOG2", "DIR_MODES_0_90", "DIV_LUT_BITS", "DIV_LUT_PREC_BITS", "DIV_LUT_NUM",
   "CFL_ADD_BITS_ALPHA", "NUM_REF_SAM_CFL", "LINE_NUM", "MHCCP_NUM_PARAMS", "MHCCP_DECIM_BITS",
   "REF_MV_BANK_LIST_NUM", "REF_MV_BANK_SIZE", "MAX_PR_NUM", "MAX_REF_MV_STACK_SIZE", "REF_CAT_LEVEL", "MVREF_COLS",
-  "MV_BORDER", "INTRABC_DELAY_PIXELS", "MAX_RMB_SB_HITS",
+  "MV_BORDER", "INTRABC_DELAY_PIXELS", "MAX_RMB_SB_HITS", "DF_8_THRESH", "DF_6_THRESH", "FILT_8_THRESH_SHIFT",
+  "MAX_DBL_FLT_LEN", "DF_SHIFT", "DF_Q_THRESH_SHIFT", "DF_DELTA_SCALE", "SUB_PU_THR_SHIFT",
 ];
 
 // static const scalars, which #ifdef can't see; printed as plain constants.
@@ -173,6 +175,11 @@ const TABLES: [string, string][] = [
   ["DIV_LUT", "div_lut"],
   ["IBP_WEIGHTS", "ibp_weights"],
   ["SIZE_TO_WEIGHTS_INDEX", "size_to_weights_index"],
+  ["TXSIZE_HORZ_MAP", "txsize_horz_map"],
+  ["TXSIZE_VERT_MAP", "txsize_vert_map"],
+  ["W_MULT", "w_mult"],
+  ["Q_THRESH_MULTS", "q_thresh_mults"],
+  ["Q_FIRST", "q_first"],
 ];
 
 function sh(cmd: string[], cwd?: string): string {
@@ -270,6 +277,13 @@ ${tables
   printf("qlookup %d", MAXQ + 1);
   for (int q = 0; q <= MAXQ; q++) printf(" %d", av2_ac_quant_QTX(q, 0, 0, AVM_BITS_12));
   printf("\\n");
+  // df_side_from_qindex over its whole domain: it clamps q - 24 * (bd - 8)
+  // to the 296 entries of side_thresholds (static in av2_loopfilter.c), so
+  // [bit depth 8, 10, 12][clamped index] is all it can return.
+  printf("ctable DF_SIDE 2 3 296");
+  for (int b = 0; b < 3; b++)
+    for (int qi = 0; qi < 296; qi++) printf(" %d", df_side_from_qindex(qi + 24 * (2 * b), 8 + 2 * b));
+  printf("\\n");
   // cm->ibp_directional_weights, as AVM's own init_ibp_info fills it.
   {
     static IbpWeightsType w[IBP_WEIGHT_SIZE][IBP_WEIGHT_SIZE][DIR_MODES_0_90];
@@ -332,7 +346,8 @@ for (const line of out) {
     const dims = f.slice(3, 3 + Number(f[2])).map(Number);
     const vals = f.slice(3 + dims.length).map(Number);
     if (vals.length !== dims.reduce((a, b) => a * b, 1)) die(`${f[1]}: ${vals.length} values for dims ${dims}`);
-    tabs.push({ rust: f[1], dims, vals, c: "cm->ibp_directional_weights, filled by AVM's init_ibp_info" });
+    const c = f[1] === "DF_SIDE" ? "df_side_from_qindex(q_ind + 24 * (bd - 8), bd) for bd 8, 10, 12" : "cm->ibp_directional_weights, filled by AVM's init_ibp_info";
+    tabs.push({ rust: f[1], dims, vals, c });
     continue;
   }
   if (f[0] === "define") {

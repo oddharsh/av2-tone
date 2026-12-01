@@ -40,6 +40,11 @@ pub(crate) struct Mi {
     /// col) in 1/8 pel.
     pub mv_diff: (i32, i32),
     pub mv: (i32, i32),
+    /// chroma_mi_row_start and _col_start: set_offsets writes every
+    /// block's position here, so a dual-tree region ends holding its chroma
+    /// blocks'. The deblocking filter finds chroma's records by them.
+    pub chroma_mi_row_start: usize,
+    pub chroma_mi_col_start: usize,
     pub mode: usize,
     pub uv_mode: usize,
     pub angle_delta: [i32; 2],
@@ -190,6 +195,8 @@ impl FrameParse<'_, '_> {
                 m.mi_row_start = mi_row;
                 m.mi_col_start = mi_col;
             }
+            m.chroma_mi_row_start = mi_row;
+            m.chroma_mi_col_start = mi_col;
         }
         if tree == SHARED_PART {
             for y in 0..y_inside {
