@@ -3,7 +3,7 @@
 // at speed 6, the speed aadhar.sh ships, across what the decoder must read:
 //
 //   depth      8 and 10 bits
-//   chroma     4:4:4 and 4:2:0
+//   chroma     4:4:4 and 4:2:0 (and 4:2:2 and monochrome, below)
 //   qp         40, 105 and 180 (AV2's -48..255 quantizer, through -a qp=)
 //   config     base       speed 6 as the encoder leaves it
 //              unlock     + tool-unlock=6 (TCQ and the IST/CCTX search, patch 0007)
@@ -23,7 +23,9 @@
 // sequence allows it. The last two force chroma from luma's luma downsampling
 // filter to 0 and 1 (select-adaptive-ds): AVM's adaptive choice picks 2 for
 // every other 4:2:0 file here, so without them filters 0 and 1 would go
-// unchecked. 59 files in all.
+// unchecked. Seven more each reach a path the rest leave unchecked: 4:2:2 at
+// 8 and 10 bits, monochrome, qp 0, qp 147 and two full 8-bit 4:2:0 frames
+// (see below). 66 files in all.
 //
 // Deterministic: the fixture is seeded, the crop is fixed, 8-bit is the 10-bit
 // sample rounded once, and 4:2:0 chroma is the rounded mean of each 2x2.
@@ -57,7 +59,7 @@ const CONFIGS: Record<string, string[]> = {
 const QPS = [40, 105, 180];
 const CROP = { x: 175, y: 207, w: 250, h: 186 };
 
-type Frame = { w: number; h: number; depth: 8 | 10; sub: 444 | 420; planes: Uint16Array[] };
+type Frame = { w: number; h: number; depth: 8 | 10; sub: "444" | "422" | "420" | "mono"; planes: Uint16Array[] };
 
 function readFixture(file: string): Frame {
   const buf = fs.readFileSync(file);
@@ -72,7 +74,7 @@ function readFixture(file: string): Frame {
     for (let i = 0; i < n; i++) out[i] = buf.readUInt16LE(start + 2 * (p * n + i));
     return out;
   });
-  return { w, h, depth: 10, sub: 444, planes };
+  return { w, h, depth: 10, sub: "444", planes };
 }
 
 function crop(f: Frame, x0: number, y0: number, w: number, h: number): Frame {
@@ -88,15 +90,17 @@ function to8(f: Frame): Frame {
   return { ...f, depth: 8, planes: f.planes.map((p) => p.map((v) => Math.min(255, (v + 2) >> 2))) };
 }
 
-function to420(f: Frame): Frame {
-  const cw = (f.w + 1) >> 1, ch = (f.h + 1) >> 1;
+// Chroma subsampled by `ssx` and `ssy`: the rounded mean of each 2x2 (4:2:0)
+// or each horizontal pair (4:2:2).
+function subsample(f: Frame, ssx: 0 | 1, ssy: 0 | 1): Frame {
+  const cw = (f.w + ssx) >> ssx, ch = (f.h + ssy) >> ssy;
   const sub = (p: Uint16Array) => {
     const out = new Uint16Array(cw * ch);
     for (let y = 0; y < ch; y++) {
       for (let x = 0; x < cw; x++) {
         let s = 0, k = 0;
-        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-          const sx = 2 * x + dx, sy = 2 * y + dy;
+        for (let dy = 0; dy <= ssy; dy++) for (let dx = 0; dx <= ssx; dx++) {
+          const sx = (x << ssx) + dx, sy = (y << ssy) + dy;
           if (sx < f.w && sy < f.h) { s += p[sy * f.w + sx]; k++; }
         }
         out[y * cw + x] = Math.floor((s + (k >> 1)) / k);
@@ -104,11 +108,14 @@ function to420(f: Frame): Frame {
     }
     return out;
   };
-  return { ...f, sub: 420, planes: [f.planes[0], sub(f.planes[1]), sub(f.planes[2])] };
+  return { ...f, sub: ssy ? "420" : "422", planes: [f.planes[0], sub(f.planes[1]), sub(f.planes[2])] };
 }
+const to420 = (f: Frame) => subsample(f, 1, 1);
+const to422 = (f: Frame) => subsample(f, 1, 0);
+const toMono = (f: Frame): Frame => ({ ...f, sub: "mono", planes: [f.planes[0]] });
 
 function writeY4m(f: Frame, file: string) {
-  const c = `C${f.sub}${f.depth === 10 ? "p10" : ""}`;
+  const c = f.sub === "mono" ? `Cmono${f.depth === 10 ? "10" : ""}` : `C${f.sub}${f.depth === 10 ? "p10" : ""}`;
   const head = Buffer.from(`YUV4MPEG2 W${f.w} H${f.h} F25:1 Ip A1:1 ${c}\nFRAME\n`);
   const body = f.planes.map((p) => {
     if (f.depth === 8) return Buffer.from(Uint8Array.from(p));
@@ -173,6 +180,26 @@ for (const [tag, depth, qp] of [["8b420", 8, 40], ["10b444", 10, 105]] as const)
     args: [...BASE, ...SB128, "-d", String(depth), "-a", `qp=${qp}`, "-a", "enable-trellis-quant=0"],
   });
 }
+
+// Each of these reaches a path the 59 above leave unchecked (rust/README.md
+// names them): 4:2:2, with CDEF's 4:2:2 direction map, at 10 bits plain and 8
+// bits shipped; monochrome; CCSO's chroma unit lookup under subsampling
+// (full-8b420-shipped-qp180) and its filter support 5 (qp 0); GDF's qp bucket
+// boundary (qindex 147, where an 8-bit qp lands exactly); and MHCCP's 4:2:0
+// offsets at a superblock's top (full-8b420-shipped-qp40).
+const extra = (name: string, src: string, frame: Frame, depth: 8 | 10, qp: number, config: string, args: string[]) => {
+  const y4m = path.join(work, `${src}.y4m`);
+  writeY4m(frame, y4m);
+  jobs.push({ name, src: y4m, depth, qp, config, args: [...BASE, ...SB128, "-d", String(depth), "-a", `qp=${qp}`, ...args] });
+};
+extra("crop-10b422-base-qp105", "crop-10b422", to422(cut), 10, 105, "base", []);
+extra("crop-8b422-shipped-qp105", "crop-8b422", to422(to8(cut)), 8, 105, "shipped", CONFIGS.shipped);
+extra("crop-10bmono-base-qp105", "crop-10bmono", toMono(cut), 10, 105, "base", []);
+const full8b420 = to420(to8(fixture));
+extra("full-8b420-shipped-qp180", "full-8b420", full8b420, 8, 180, "shipped", CONFIGS.shipped);
+extra("full-8b420-shipped-qp40", "full-8b420", full8b420, 8, 40, "shipped", CONFIGS.shipped);
+extra("crop-10b444-base-qp0", "crop-10b444", cut, 10, 0, "base", []);
+extra("crop-8b420-base-qp147", "crop-8b420", to420(to8(cut)), 8, 147, "base", []);
 
 for (const filter of [0, 1]) {
   jobs.push({
